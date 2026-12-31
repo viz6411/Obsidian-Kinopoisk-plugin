@@ -366,10 +366,12 @@ function serializeFrontmatter(data: Record<string, unknown>): string {
 
 function rebuildNote(
   original: string,
-  updates: Record<string, string>
+  updates: Record<string, string>,
+  base: Record<string, unknown> = {}
 ): string {
   const { frontmatter, body } = parseNote(original);
-  const merged: Record<string, unknown> = { ...frontmatter, ...updates };
+  // Merge order (strategy A): template base ← existing note values ← updates.
+  const merged: Record<string, unknown> = { ...base, ...frontmatter, ...updates };
   const fmStr = serializeFrontmatter(merged);
   return `---\n${fmStr}\n---\n${body}`;
 }
@@ -865,6 +867,39 @@ export default class KinopoiskPlugin extends Plugin {
       const original = await this.app.vault.read(file);
       const { frontmatter } = parseNote(original);
 
+      // Merge strategy A: when a template is configured for this note type,
+      // its frontmatter is the base; existing note values take priority over
+      // it; mapped API values are layered on top below (respecting
+      // overwriteExisting / missingProperty). No template (or unreadable) =
+      // current behavior unchanged. Placeholders are NOT expanded.
+      const templatePath = (
+        noteType === "serial"
+          ? this.settings.serialTemplate
+          : this.settings.filmTemplate
+      ).trim();
+      let templateFm: Record<string, unknown> | null = null;
+      if (templatePath !== "") {
+        const templateFile = this.app.vault.getAbstractFileByPath(templatePath);
+        if (templateFile instanceof TFile) {
+          try {
+            templateFm = parseNote(
+              await this.app.vault.read(templateFile)
+            ).frontmatter;
+          } catch (e) {
+            console.warn(`Failed to read note template "${templatePath}":`, e);
+          }
+        } else {
+          console.warn(
+            `Note template "${templatePath}" not found; enriching without it.`
+          );
+        }
+      }
+      // Basis for the overwrite/missing checks below: template values with
+      // existing note values on top (note wins).
+      const mergedExisting: Record<string, unknown> = templateFm
+        ? { ...templateFm, ...frontmatter }
+        : frontmatter;
+
       const updates: Record<string, string> = {};
       const mapping = this.mappingForType(noteType);
 
@@ -897,8 +932,8 @@ export default class KinopoiskPlugin extends Plugin {
         }
         if (val === null || val === undefined || val === "") continue;
 
-        // Check existing property
-        if (propName in frontmatter) {
+        // Check existing property (note values, with the template base merged in)
+        if (propName in mergedExisting) {
           if (!this.settings.overwriteExisting) continue; // keep existing
         } else {
           // Property missing in note
@@ -919,8 +954,10 @@ export default class KinopoiskPlugin extends Plugin {
         }
       }
 
-      if (Object.keys(updates).length > 0) {
-        const newContent = rebuildNote(original, updates);
+      // Write when there are API updates, or when a template was loaded (its
+      // frontmatter base must be applied even if nothing new was mapped).
+      if (Object.keys(updates).length > 0 || templateFm !== null) {
+        const newContent = rebuildNote(original, updates, templateFm ?? {});
         await this.app.vault.process(file, () => newContent);
       }
 
