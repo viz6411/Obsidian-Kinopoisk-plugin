@@ -141,6 +141,10 @@ interface KinopoiskPluginSettings {
   filmNoteValue: string;
   serialNoteProperty: string;
   serialNoteValue: string;
+  // Vault path (with .md) of the markdown template applied when enriching;
+  // empty string = no template (current behavior).
+  filmTemplate: string;
+  serialTemplate: string;
   // One-time flag: the 0.8.0 seasons-field migration has already run for this
   // install, so a seasons field the user later disabled is not revived on load.
   seasonsFieldsMigrated: boolean;
@@ -174,6 +178,8 @@ const DEFAULT_SETTINGS: KinopoiskPluginSettings = {
   filmNoteValue: "film",
   serialNoteProperty: "type",
   serialNoteValue: "serial",
+  filmTemplate: "",
+  serialTemplate: "",
   seasonsFieldsMigrated: false,
 };
 
@@ -1208,6 +1214,34 @@ class KinopoiskSettingsTab extends PluginSettingTab {
             name: "Expected value",
             desc: "Value the property must equal for the note to count as a serial (e.g. serial).",
             control: { key: "serialNoteValue", type: "text", placeholder: "serial", defaultValue: "serial" },
+          },
+        ],
+      },
+      // --- Note templates (T2: fields + persistence only; merge logic is T3) ---
+      {
+        type: "group",
+        heading: "Note templates",
+        desc: "Markdown file used as the note template when enriching. Leave empty to keep current behavior.",
+        items: [
+          {
+            name: "Film template",
+            desc: "Template note for film notes (markdown file in your vault).",
+            control: {
+              key: "filmTemplate",
+              type: "file",
+              placeholder: "None",
+              filter: (file) => file.extension === "md",
+            },
+          },
+          {
+            name: "Serial template",
+            desc: "Template note for serial notes (markdown file in your vault).",
+            control: {
+              key: "serialTemplate",
+              type: "file",
+              placeholder: "None",
+              filter: (file) => file.extension === "md",
+            },
           },
         ],
       },
