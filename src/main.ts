@@ -449,10 +449,26 @@ class FilmSelectionModal extends Modal {
 
 class PropertySuggest extends AbstractInputSuggest<string> {
   private props: string[];
+  private inputEl: HTMLInputElement;
 
   constructor(app: App, inputEl: HTMLInputElement, props: string[]) {
     super(app, inputEl);
     this.props = props;
+    this.inputEl = inputEl;
+    // The base suggest manager handles Enter but not Tab (it registers
+    // arrows, Home/End and Enter only), so Tab would just move focus away.
+    // Make Tab select the highlighted suggestion, same as Enter. The scope
+    // is active only while the suggestion list is open, so native Tab
+    // behavior is preserved when the list is closed.
+    this.scope.register([], "Tab", (evt: KeyboardEvent) => {
+      const item = document.querySelector<HTMLElement>(
+        ".suggestion-container .suggestion-item.is-selected"
+      );
+      const value = item?.textContent ?? "";
+      if (!item || value === "") return;
+      this.selectSuggestion(value, evt);
+      return false;
+    });
   }
 
   setProps(props: string[]): void {
@@ -471,6 +487,14 @@ class PropertySuggest extends AbstractInputSuggest<string> {
 
   selectSuggestion(value: string, evt: MouseEvent | KeyboardEvent): void {
     this.setValue(value);
+    // The base setValue() assigns the value without dispatching `input`,
+    // so TextComponent.onChange (the mapping save path) never runs and the
+    // mapping keeps the typed prefix. Re-dispatch `input` so the selection
+    // goes through the exact same onChange -> saveData path as typing.
+    this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    // Close after the dispatch: the re-dispatched event synchronously
+    // re-opens the suggestion list for the new value.
+    this.close();
   }
 }
 
