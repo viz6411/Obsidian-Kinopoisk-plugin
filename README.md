@@ -8,6 +8,7 @@ Enrich **film and serial (TV series) notes** with data from Kinopoisk — descri
 - **Film and serial (TV series) support** — auto-detects whether a note is a film or a serial, and prefers the matching Kinopoisk entry type (`FILM` vs `TV_SERIES`) when matching by title
 - **Smart match** — exact title match is preferred (with the expected type first); on multiple candidates a modal lists name, year and short description so you can pick the right entry
 - **Per-type data mapping** — films and serials have **separate** field→property mappings (tabs in settings): you can enrich films and TV series into different properties without affecting each other
+- **Note templates** — optionally pick a markdown template note for films and one for serials; enrichment builds the note's frontmatter from the template while keeping the note's existing values
 - **Configurable note detection** — the plugin decides which notes are films and which are serials by a property + value pair you set for each (default: `type: film` and `type: serial`); no more hardcoded `type: film`
 - **Bulk enrichment** — enrich every film note, every serial note, or both at once from the settings page (buttons appear only when detection is configured); already-enriched notes are skipped
 - **Local posters** — downloads the poster and stores it locally: `[[Films_posters/<id>.jpg]]` for films, `[[TV_series_posters/<id>.jpg]]` for serials (directories are configurable)
@@ -31,9 +32,10 @@ Enrich **film and serial (TV series) notes** with data from Kinopoisk — descri
    - Expected value, e.g. `film`
    - Matching is case-insensitive; a note must have the property and its value must equal the expected value
 3. **Serial note detection** — same as films, for TV series (default `type` / `serial`)
-4. **Data Mapping** — separate tabs for **Films** and **Serials**; type the target property for each API field (type-ahead suggests existing properties), leave empty to disable the field
-5. **Behavior** — overwrite existing values, and what to do when a property is missing from the note
-6. **Directories** — poster directory for films (default `Films_posters`), poster directory for serials (default `TV_series_posters`), and cache directory (default `.kinopoisk-cache`)
+4. **Note templates** (optional) — pick a markdown template note for films and one for serials; leave empty to keep the current behavior
+5. **Data Mapping** — separate tabs for **Films** and **Serials**; type the target property for each API field (type-ahead suggests existing properties; press Enter or Tab to accept a suggestion — the full property name is inserted and the mapping is saved), leave empty to disable the field
+6. **Behavior** — overwrite existing values, and what to do when a property is missing from the note
+7. **Directories** — poster directory for films (default `Films_posters`), poster directory for serials (default `TV_series_posters`), and cache directory (default `.kinopoisk-cache`)
 
 ## Settings
 
@@ -42,6 +44,7 @@ Enrich **film and serial (TV series) notes** with data from Kinopoisk — descri
 | **Updates** | Installed version, **Check now** button, "check on startup" toggle |
 | **Film note detection** | Property name + expected value that mark a note as a film |
 | **Serial note detection** | Property name + expected value that mark a note as a serial/TV series |
+| **Note templates** | **Film template** / **Serial template** — markdown file pickers (vault `.md` files only, `None` when unset); the template is applied when enriching that note type. Leave empty to keep the current behavior |
 | **Actions** | **Enrich all film notes** / **Enrich all serial notes** / **Enrich all film and serial notes** — bulk-enrich the matching notes (buttons are hidden until detection is configured) |
 | **Kinopoisk API Keys** | Dynamic list of keys (`+ Add key`, trash icon to remove); keys are rotated on 402/403 |
 | **Data Mapping** | Films / Serials tabs; each API field maps to a property you type (type-ahead of existing properties); empty = disabled; per-type **Reset** button. Serials also expose the two seasons fields (`seasons`, `releasedSeasons`) — TV-series only |
@@ -50,6 +53,16 @@ Enrich **film and serial (TV series) notes** with data from Kinopoisk — descri
 | **Poster directory (films)** | Where film posters are saved (vault-relative, default `Films_posters`) |
 | **Poster directory (serials)** | Where serial/TV-series posters are saved (vault-relative, default `TV_series_posters`) |
 | **Cache directory** | Where API responses are cached (vault-relative) |
+
+### Note template merge
+
+When a template is selected for a note's type, enrichment builds the note's frontmatter from the template, then fills in the mapped Kinopoisk data. Merge order (strategy A):
+
+1. **Template** — its frontmatter is the base
+2. **Existing note values** — take priority over the template (your `status`, `rating`, `type`, etc. are never lost)
+3. **API data** — applied on top, respecting **Overwrite existing properties** and **Missing property behavior**
+
+If a mapped property is absent from the template, **Missing property behavior** decides what happens (`Add and fill` or `Do nothing`). Placeholders like `{{title}}` / `{{date}}` are not expanded — the template's frontmatter is used as is. With no template selected, the current behavior is unchanged.
 
 ## Commands
 
