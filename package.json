@@ -1,6 +1,6 @@
 {
   "name": "obsidian-kinopoisk-plugin",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Enrich film notes with data from Kinopoisk",
   "main": "main.js",
   "scripts": {
