@@ -134,6 +134,11 @@ interface KinopoiskPluginSettings {
   mapping: Record<string, string>;
   filmMapping: Record<string, string>;
   serialMapping: Record<string, string>;
+  // T13 field picker: enabled field ids per type (values from API_FIELDS).
+  // Gates enrichment writes; unchecking keeps the mapping value. Defaults to
+  // the mapping keys on load (migration), so an upgrade changes nothing.
+  filmFields: string[];
+  serialFields: string[];
   overwriteExisting: boolean;
   missingProperty: "add" | "ignore";
   checkUpdatesOnStartup: boolean;
@@ -171,6 +176,15 @@ const DEFAULT_SETTINGS: KinopoiskPluginSettings = {
     seasons: "seasons",
     releasedSeasons: "released_seasons",
   },
+  filmFields: ["webUrl", "ratingKinopoisk", "description", "posterUrl"],
+  serialFields: [
+    "webUrl",
+    "ratingKinopoisk",
+    "description",
+    "posterUrl",
+    "seasons",
+    "releasedSeasons",
+  ],
   overwriteExisting: true,
   missingProperty: "add",
   checkUpdatesOnStartup: true,
@@ -561,6 +575,21 @@ export default class KinopoiskPlugin extends Plugin {
         sm.releasedSeasons = "released_seasons";
       }
       rawData.seasonsFieldsMigrated = true;
+    }
+
+    // 0.12.0 (T13): the field picker defaults to the keys of the existing
+    // per-type mappings, so an upgrade keeps enriching the same fields without
+    // any user action. Only when the picker keys are absent; idempotent.
+    const pickerSources: [string, string][] = [
+      ["filmFields", "filmMapping"],
+      ["serialFields", "serialMapping"],
+    ];
+    for (const [fieldsKey, mappingKey] of pickerSources) {
+      if (Array.isArray(rawData[fieldsKey])) continue;
+      const m = rawData[mappingKey] as Record<string, string> | null | undefined;
+      rawData[fieldsKey] = m
+        ? Object.keys(m).filter((id) => API_FIELDS.some((f) => f.id === id))
+        : [];
     }
 
     this.settings = Object.assign({}, DEFAULT_SETTINGS, rawData);
@@ -983,6 +1012,11 @@ export default class KinopoiskPlugin extends Plugin {
 
       const updates: Record<string, string> = {};
       const mapping = this.mappingForType(noteType);
+      // T13: the field picker gates which mapped fields enrichment writes.
+      const enabledFields =
+        noteType === "serial"
+          ? this.settings.serialFields
+          : this.settings.filmFields;
 
       // TV-series only: fetch season data once and expose it as two computed
       // fields (seasons / releasedSeasons) to the mapping loop below.
@@ -990,6 +1024,8 @@ export default class KinopoiskPlugin extends Plugin {
         null;
       if (
         noteType === "serial" &&
+        (enabledFields.includes("seasons") ||
+          enabledFields.includes("releasedSeasons")) &&
         (mapping["seasons"] || mapping["releasedSeasons"])
       ) {
         const resp = await this.fetchSeasons(film.filmId);
@@ -998,6 +1034,7 @@ export default class KinopoiskPlugin extends Plugin {
 
       for (const [fieldId, propName] of Object.entries(mapping)) {
         if (!propName || propName.trim() === "") continue;
+        if (!enabledFields.includes(fieldId)) continue; // picker: field off
 
         // Resolve the value: seasons fields come from the computed counts,
         // everything else from the film-detail payload.
@@ -1656,6 +1693,7 @@ class KinopoiskSettingsTab extends PluginSettingTab {
       const label = t === "film" ? "Films" : "Serials";
       const btn = tabRow.createEl("button", { text: label });
       const active = t === this.activeMappingType;
+      btn.setAttr("aria-pressed", active ? "true" : "false");
       btn.setCssStyles({
         padding: "4px 14px",
         borderRadius: "6px",
@@ -1697,7 +1735,22 @@ class KinopoiskSettingsTab extends PluginSettingTab {
         this.mappingContentEl.createDiv({
           text: `Failed to load property list: ${message}`,
         });
+        const retry = this.mappingContentEl.createEl("button", { text: "Retry" });
+        retry.setCssStyles({ marginTop: "6px", cursor: "pointer" });
+        retry.onclick = () => this.renderMappingTabs();
       });
+  }
+
+  // Uppercase muted group heading (picker sections, mapping sections).
+  private createGroupHeading(parent: HTMLElement, title: string): void {
+    const heading = parent.createDiv({ text: title });
+    heading.setCssStyles({
+      fontSize: "12px",
+      textTransform: "uppercase",
+      letterSpacing: "0.5px",
+      color: "var(--text-muted)",
+      margin: "14px 0 4px 8px",
+    });
   }
 
   private renderMappingContent(): void {
@@ -1706,20 +1759,25 @@ class KinopoiskSettingsTab extends PluginSettingTab {
     content.empty();
 
     const mapping = this.mappingForActiveType();
-    const mappedCount = Object.entries(mapping).filter(
-      ([, v]) => (v || "").trim() !== ""
-    ).length;
+    const fields =
+      this.activeMappingType === "serial"
+        ? this.plugin.settings.serialFields
+        : this.plugin.settings.filmFields;
 
-    const summary = content.createDiv({
-      cls: "text-muted",
-      text: `${mappedCount} of ${API_FIELDS.length} fields mapped. Type a property name to map a field; leave empty to disable it.`,
-    });
-    summary.setCssStyles({ marginBottom: "8px" });
-
+    // Field groups (T13 spec §4). Ids not yet in API_FIELDS (T12 additions)
+    // are skipped until they land.
     const groups: { title: string; ids: string[] }[] = [
       {
         title: "Core",
-        ids: ["webUrl", "nameRu", "nameEn", "year", "type", "filmLength"],
+        ids: [
+          "webUrl",
+          "nameRu",
+          "nameEn",
+          "year",
+          "type",
+          "filmLength",
+          "releaseYear",
+        ],
       },
       {
         title: "Ratings",
@@ -1731,8 +1789,11 @@ class KinopoiskSettingsTab extends PluginSettingTab {
           "ratingMpaa",
         ],
       },
-      { title: "Text", ids: ["description", "shortDescription", "slogan"] },
-      { title: "Lists", ids: ["countries", "genres"] },
+      {
+        title: "Text",
+        ids: ["description", "shortDescription", "slogan", "director"],
+      },
+      { title: "Lists", ids: ["countries", "genres", "actors"] },
       { title: "Media", ids: ["posterUrl"] },
     ];
     // TV-series only fields: shown on the Serials tab only (a film note has no
@@ -1744,54 +1805,171 @@ class KinopoiskSettingsTab extends PluginSettingTab {
       });
     }
 
+    // Summary: {k} of {m} fields mapped (m = selected, k = mapped among them).
+    const mappedCount = fields.filter(
+      (id) => (mapping[id] || "").trim() !== ""
+    ).length;
+    const summary = content.createDiv({
+      cls: "text-muted",
+      text: `${mappedCount} of ${fields.length} fields mapped. Leave a field empty to skip it.`,
+    });
+    summary.setCssStyles({ marginBottom: "8px" });
+
+    // --- Fields picker: tick the fields to include (add/remove) ---
+    this.createGroupHeading(content, "Fields");
+    const grid = content.createDiv({ cls: "kinopoisk-field-picker" });
+    grid.setCssStyles({
+      display: "grid",
+      // 2 columns when the settings modal is wide enough, 1 when narrow.
+      gridTemplateColumns:
+        content.clientWidth >= 560 ? "repeat(2, minmax(0, 1fr))" : "1fr",
+      columnGap: "12px",
+      padding: "0 8px",
+    });
     for (const group of groups) {
-      const heading = content.createDiv({ text: group.title });
-      heading.setCssStyles({
+      const ids = group.ids.filter((id) => API_FIELDS.some((f) => f.id === id));
+      if (ids.length === 0) continue;
+      const gh = grid.createDiv({ text: group.title });
+      gh.setCssStyles({
+        gridColumn: "1 / -1",
         fontSize: "12px",
         textTransform: "uppercase",
         letterSpacing: "0.5px",
         color: "var(--text-muted)",
-        margin: "14px 0 4px 8px",
+        margin: "6px 0 2px",
       });
-      for (const id of group.ids) {
-        const field = API_FIELDS.find((f) => f.id === id);
-        if (!field) continue;
-        const current = mapping[id] || "";
-        new Setting(content)
-          .setName(field.label)
-          .addText((text) => {
-            text
-              .setPlaceholder("off")
-              .setValue(current)
-              .onChange(async (value) => {
-                if (value.trim() === "") {
-                  delete mapping[id];
-                } else {
-                  mapping[id] = value;
-                }
-                await this.plugin.saveData(this.plugin.settings);
-              });
-            new PropertySuggest(this.app, text.inputEl, this.mappedProps);
-          });
+      for (const id of ids) {
+        const field = API_FIELDS.find((f) => f.id === id)!;
+        const row = grid.createDiv();
+        row.setCssStyles({
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          padding: "2px 0",
+        });
+        // Accessible name = field label only; the mapping hint is a sibling,
+        // not part of the label (spec §9).
+        const lab = row.createEl("label");
+        lab.setCssStyles({
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          cursor: "pointer",
+          fontSize: "13px",
+        });
+        const cb = lab.createEl("input", { attr: { type: "checkbox" } });
+        cb.checked = fields.includes(id);
+        lab.createEl("span", { text: field.label });
+        const hint = row.createEl("span", {
+          cls: "text-muted",
+          text: `→ ${(mapping[id] || "").trim() || "off"}`,
+        });
+        hint.setCssStyles({ fontSize: "12px" });
+        cb.addEventListener("change", async () => {
+          const idx = fields.indexOf(id);
+          if (cb.checked && idx === -1) fields.push(id);
+          if (!cb.checked && idx !== -1) fields.splice(idx, 1);
+          await this.plugin.saveData(this.plugin.settings);
+          // Re-render the mapping content only (no full update()).
+          this.renderMappingContent();
+        });
       }
     }
 
-    // Reset-to-defaults button for the active type.
+    // --- Mapping rows: only the selected fields ---
+    this.createGroupHeading(content, "Mapping");
+    if (fields.length === 0) {
+      content.createDiv({
+        cls: "text-muted",
+        text: "No fields selected. Tick fields above to map them.",
+      });
+    } else {
+      // Duplicate-property owners among selected fields (spec state 3):
+      // warning under both inputs, saving stays allowed.
+      const ownersByProp: Record<string, string[]> = {};
+      for (const id of fields) {
+        const prop = (mapping[id] || "").trim();
+        if (prop) {
+          if (!ownersByProp[prop]) ownersByProp[prop] = [];
+          ownersByProp[prop].push(id);
+        }
+      }
+
+      for (const group of groups) {
+        for (const id of group.ids) {
+          if (!fields.includes(id)) continue;
+          const field = API_FIELDS.find((f) => f.id === id);
+          if (!field) continue;
+          const current = mapping[id] || "";
+          const inputBox: { el: HTMLInputElement | null } = { el: null };
+          // Wrapper so the duplicate warning sits below the whole row.
+          const rowWrap = content.createDiv();
+          new Setting(rowWrap)
+            .setName(field.label)
+            .addText((text) => {
+              text
+                .setPlaceholder("off")
+                .setValue(current)
+                .onChange(async (value) => {
+                  const v = value.trim();
+                  if (v === "") {
+                    delete mapping[id];
+                  } else {
+                    mapping[id] = v;
+                  }
+                  await this.plugin.saveData(this.plugin.settings);
+                });
+              new PropertySuggest(this.app, text.inputEl, this.mappedProps);
+              inputBox.el = text.inputEl;
+            });
+          const prop = current.trim();
+          const owners = prop ? ownersByProp[prop] : undefined;
+          if (owners && owners.length > 1) {
+            const otherId = owners.find((oid) => oid !== id) ?? id;
+            const otherLabel =
+              API_FIELDS.find((f) => f.id === otherId)?.label ?? otherId;
+            const warnId = `kinopoisk-dup-prop-${this.activeMappingType}-${id}`;
+            const warn = rowWrap.createDiv({
+              text: `⚠ Property "${prop}" is already used by "${otherLabel}".`,
+            });
+            warn.id = warnId;
+            warn.setCssStyles({
+              color: "var(--text-muted)",
+              fontSize: "12px",
+              margin: "2px 0 4px",
+            });
+            inputBox.el?.setAttribute("aria-describedby", warnId);
+          }
+        }
+      }
+    }
+
+    // Reset-to-defaults button for the active type (fields AND mapping).
     new Setting(content)
       .setName("Reset to defaults")
-      .setDesc("Restore the default field→property mapping for this note type.")
+      .setDesc("Restore the default fields and mapping for this note type.")
       .addButton((btn) => {
         btn
           .setButtonText("Reset")
           .setCta()
           .onClick(async () => {
             const current = this.mappingForActiveType();
+            const currentFields =
+              this.activeMappingType === "serial"
+                ? this.plugin.settings.serialFields
+                : this.plugin.settings.filmFields;
             const defaultsSource =
               this.activeMappingType === "serial"
                 ? DEFAULT_SETTINGS.serialMapping
                 : DEFAULT_SETTINGS.filmMapping;
+            const defaultsFields =
+              this.activeMappingType === "serial"
+                ? DEFAULT_SETTINGS.serialFields
+                : DEFAULT_SETTINGS.filmFields;
             for (const k of Object.keys(current)) delete current[k];
             Object.assign(current, { ...defaultsSource });
+            currentFields.length = 0;
+            currentFields.push(...defaultsFields);
             await this.plugin.saveData(this.plugin.settings);
             this.renderMappingContent();
           });
