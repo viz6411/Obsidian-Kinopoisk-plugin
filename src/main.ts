@@ -902,10 +902,20 @@ export default class KinopoiskPlugin extends Plugin {
   // --- Search films/series ---
 
   async searchFilms(keyword: string): Promise<unknown> {
+    const cacheKey = `search-${encodeURIComponent(keyword)}`;
+    const cached = (await getCache(this.settings, this.app, cacheKey)) as
+      | SearchResult
+      | null;
+    if (cached) return cached;
     const endpoint = `/api/v2.1/films/search-by-keyword?keyword=${encodeURIComponent(
       keyword
     )}&page=1`;
-    return kinopoiskRequest(this.settings, endpoint);
+    const data = (await kinopoiskRequest(
+      this.settings,
+      endpoint
+    )) as SearchResult;
+    await setCache(this.settings, this.app, cacheKey, data);
+    return data;
   }
 
   // --- Process film/series selection ---
