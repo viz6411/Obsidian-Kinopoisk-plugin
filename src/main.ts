@@ -352,12 +352,14 @@ function parseNote(content: string): ParsedNote {
 }
 
 // Scalar YAML formatting: quote values that would otherwise be ambiguous
-// (empty, containing ":"/"#", leading space, or already quoted).
+// (empty, containing ":"/"#"/flow braces, leading space, or already quoted).
 function formatScalar(str: string): string {
   if (
     str === "" ||
     str.includes(":") ||
     str.includes("#") ||
+    str.includes("{") ||
+    str.includes("}") ||
     str.startsWith(" ") ||
     str.startsWith('"')
   ) {
@@ -381,6 +383,83 @@ function stringifyValue(val: unknown): string {
       .join(",");
   }
   return String(val);
+}
+
+// Resolve one API field id to its value from the available sources: seasons
+// counts (null when the payload is unavailable), director/actors (from the
+// staff payload), everything else from the film detail. Computed fields
+// without data return null so callers skip them uniformly.
+function resolveFieldValue(
+  fieldId: string,
+  detail: FilmDetail,
+  seasonCounts: { seasons: number; releasedSeasons: number } | null,
+  staff: StaffEntry[] | null
+): unknown {
+  if (fieldId === "seasons" || fieldId === "releasedSeasons") {
+    if (!seasonCounts) return null;
+    return fieldId === "seasons"
+      ? seasonCounts.seasons
+      : seasonCounts.releasedSeasons;
+  }
+  if (fieldId === "director" || fieldId === "actors") {
+    const names = (staff || [])
+      .filter(
+        (s) =>
+          s.professionKey === (fieldId === "director" ? "DIRECTOR" : "ACTOR")
+      )
+      .map((s) => s.nameRu || s.nameEn || "")
+      .filter((n) => n !== "");
+    return fieldId === "director" ? names.join(", ") : names.slice(0, 5);
+  }
+  return detail[fieldId];
+}
+
+// Epic-wording aliases for template placeholders: {{title}} -> nameRu,
+// {{rating}} -> ratingKinopoisk. Every other placeholder name is an
+// API_FIELDS id; unknown names expand to an empty string.
+const PLACEHOLDER_ALIASES: Record<string, string> = {
+  title: "nameRu",
+  rating: "ratingKinopoisk",
+};
+
+// Collect {{placeholder}} names occurring in template VALUES (strings nested
+// in arrays/objects included). Frontmatter keys are never touched.
+function collectTemplatePlaceholders(fm: Record<string, unknown>): Set<string> {
+  const names = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      for (const m of v.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g))
+        names.add(m[1].trim());
+    } else if (Array.isArray(v)) {
+      v.forEach(walk);
+    } else if (v !== null && typeof v === "object") {
+      Object.values(v).forEach(walk);
+    }
+  };
+  Object.values(fm).forEach(walk);
+  return names;
+}
+
+// Expand {{...}} tokens in template frontmatter values. Only template data is
+// rewritten — note and API values are merged afterwards untouched.
+function expandPlaceholders(
+  value: unknown,
+  resolve: (name: string) => string
+): unknown {
+  if (typeof value === "string") {
+    return value.replace(
+      /\{\{\s*([^{}]+?)\s*\}\}/g,
+      (_m, name: string) => resolve(name)
+    );
+  }
+  if (Array.isArray(value)) return value.map((v) => expandPlaceholders(v, resolve));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value))
+      out[k] = expandPlaceholders(v, resolve);
+    return out;
+  }
+  return value;
 }
 
 function serializeFrontmatter(data: Record<string, unknown>): string {
@@ -1034,7 +1113,8 @@ export default class KinopoiskPlugin extends Plugin {
       // its frontmatter is the base; existing note values take priority over
       // it; mapped API values are layered on top below (respecting
       // overwriteExisting / missingProperty). No template (or unreadable) =
-      // current behavior unchanged. Placeholders are NOT expanded.
+      // current behavior unchanged. {{...}} placeholders in template values
+      // are expanded from film data before the merge (task #91).
       const templatePath = (
         noteType === "serial"
           ? this.settings.serialTemplate
@@ -1066,49 +1146,61 @@ export default class KinopoiskPlugin extends Plugin {
       const updates: Record<string, unknown> = {};
       const mapping = this.mappingForType(noteType);
 
+      // Placeholder names used in the template (task #91). Expanding them may
+      // need the seasons/staff payloads, so the lazy-fetch conditions below
+      // consult this set too.
+      const templatePlaceholders =
+        templateFm !== null ? collectTemplatePlaceholders(templateFm) : new Set<string>();
+
       // TV-series only: fetch season data once and expose it as two computed
       // fields (seasons / releasedSeasons) to the mapping loop below.
       let seasonCounts: { seasons: number; releasedSeasons: number } | null =
         null;
       if (
-        noteType === "serial" &&
-        (mapping["seasons"] || mapping["releasedSeasons"])
+        (noteType === "serial" &&
+          (mapping["seasons"] || mapping["releasedSeasons"])) ||
+        templatePlaceholders.has("seasons") ||
+        templatePlaceholders.has("releasedSeasons")
       ) {
         const resp = await this.fetchSeasons(film.filmId);
         if (resp) seasonCounts = KinopoiskPlugin.computeSeasonCounts(resp);
       }
 
       // director / actors: computed from the staff endpoint, fetched once and
-      // only when at least one of the two fields is mapped.
+      // only when at least one of the two fields is mapped or used as a
+      // template placeholder.
       let staff: StaffEntry[] | null = null;
-      if (mapping["director"] || mapping["actors"]) {
+      if (
+        mapping["director"] ||
+        mapping["actors"] ||
+        templatePlaceholders.has("director") ||
+        templatePlaceholders.has("actors")
+      ) {
         staff = await this.fetchStaff(film.filmId);
+      }
+
+      // Expand {{...}} in template values only — never in note or API data.
+      // Unknown placeholder names and missing data expand to an empty string.
+      if (templateFm !== null && templatePlaceholders.size > 0) {
+        const resolvePlaceholder = (name: string): string => {
+          const fieldId = PLACEHOLDER_ALIASES[name] ?? name;
+          if (!API_FIELDS.some((f) => f.id === fieldId)) return "";
+          const val = resolveFieldValue(fieldId, detail, seasonCounts, staff);
+          if (val === null || val === undefined || val === "") return "";
+          return stringifyValue(val);
+        };
+        templateFm = expandPlaceholders(
+          templateFm,
+          resolvePlaceholder
+        ) as Record<string, unknown>;
       }
 
       for (const [fieldId, propName] of Object.entries(mapping)) {
         if (!propName || propName.trim() === "") continue;
 
-        // Resolve the value: seasons/director/actors come from the computed
-        // sources above, everything else from the film-detail payload.
-        let val: unknown;
-        if (fieldId === "seasons" || fieldId === "releasedSeasons") {
-          if (!seasonCounts) continue; // no seasons data (or film note)
-          val =
-            fieldId === "seasons"
-              ? seasonCounts.seasons
-              : seasonCounts.releasedSeasons;
-        } else if (fieldId === "director" || fieldId === "actors") {
-          const names = (staff || [])
-            .filter(
-              (s) =>
-                s.professionKey === (fieldId === "director" ? "DIRECTOR" : "ACTOR")
-            )
-            .map((s) => s.nameRu || s.nameEn || "")
-            .filter((n) => n !== "");
-          val = fieldId === "director" ? names.join(", ") : names.slice(0, 5);
-        } else {
-          val = detail[fieldId];
-        }
+        // Resolve the value from the shared sources (detail / season counts /
+        // staff); null/empty results are skipped below.
+        const val = resolveFieldValue(fieldId, detail, seasonCounts, staff);
         if (
           val === null ||
           val === undefined ||
