@@ -147,6 +147,11 @@ interface KinopoiskPluginSettings {
   mapping: Record<string, string>;
   filmMapping: Record<string, string>;
   serialMapping: Record<string, string>;
+  // T13 field picker: enabled field ids per type (values from API_FIELDS).
+  // Gates enrichment writes; unchecking keeps the mapping value. Defaults to
+  // the mapping keys on load (migration), so an upgrade changes nothing.
+  filmFields: string[];
+  serialFields: string[];
   overwriteExisting: boolean;
   missingProperty: "add" | "ignore";
   checkUpdatesOnStartup: boolean;
@@ -184,6 +189,15 @@ const DEFAULT_SETTINGS: KinopoiskPluginSettings = {
     seasons: "seasons",
     releasedSeasons: "released_seasons",
   },
+  filmFields: ["webUrl", "ratingKinopoisk", "description", "posterUrl"],
+  serialFields: [
+    "webUrl",
+    "ratingKinopoisk",
+    "description",
+    "posterUrl",
+    "seasons",
+    "releasedSeasons",
+  ],
   overwriteExisting: true,
   missingProperty: "add",
   checkUpdatesOnStartup: true,
@@ -212,6 +226,26 @@ function compareVersions(a: string, b: string): number {
 
 // --- Cache helpers ---
 
+// Raw cache record: the { ts, data } wrapper when present, the bare payload
+// for legacy files, null on miss/parse error. Callers that must inspect the
+// record age (T16 ts) rather than just the cached data use this directly.
+async function readCacheRecord(
+  settings: KinopoiskPluginSettings,
+  app: App,
+  key: string
+): Promise<unknown> {
+  try {
+    const cachePath = `${settings.cacheDir}/${key}.json`;
+    if (await app.vault.adapter.exists(cachePath)) {
+      const content = await app.vault.adapter.read(cachePath);
+      return JSON.parse(content);
+    }
+  } catch {
+    // cache miss is ok
+  }
+  return null;
+}
+
 // Cache records are stored wrapped as { ts: creation time (epoch ms), data }
 // so every record carries its creation time. Older cache files hold the bare
 // payload (no `ts`): they stay readable, their age is simply unknown.
@@ -220,26 +254,17 @@ async function getCache(
   app: App,
   key: string
 ): Promise<unknown> {
-  const cachePath = `${settings.cacheDir}/${key}.json`;
-  try {
-    if (await app.vault.adapter.exists(cachePath)) {
-      const content = await app.vault.adapter.read(cachePath);
-      const parsed = JSON.parse(content);
-      if (
-        parsed !== null &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed) &&
-        typeof parsed.ts === "number" &&
-        "data" in parsed
-      ) {
-        return parsed.data;
-      }
-      return parsed; // legacy record: bare payload, age unknown
-    }
-  } catch {
-    // cache miss is ok
+  const parsed = await readCacheRecord(settings, app, key);
+  if (
+    parsed !== null &&
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    typeof (parsed as { ts?: unknown }).ts === "number" &&
+    "data" in (parsed as object)
+  ) {
+    return (parsed as { data: unknown }).data;
   }
-  return null;
+  return parsed; // legacy record: bare payload, age unknown
 }
 
 async function setCache(
@@ -701,6 +726,21 @@ export default class KinopoiskPlugin extends Plugin {
       rawData.seasonsFieldsMigrated = true;
     }
 
+    // 0.12.0 (T13): the field picker defaults to the keys of the existing
+    // per-type mappings, so an upgrade keeps enriching the same fields without
+    // any user action. Only when the picker keys are absent; idempotent.
+    const pickerSources: [string, string][] = [
+      ["filmFields", "filmMapping"],
+      ["serialFields", "serialMapping"],
+    ];
+    for (const [fieldsKey, mappingKey] of pickerSources) {
+      if (Array.isArray(rawData[fieldsKey])) continue;
+      const m = rawData[mappingKey] as Record<string, string> | null | undefined;
+      rawData[fieldsKey] = m
+        ? Object.keys(m).filter((id) => API_FIELDS.some((f) => f.id === id))
+        : [];
+    }
+
     this.settings = Object.assign({}, DEFAULT_SETTINGS, rawData);
 
     if (this.settings.apiKeys.length === 0 && oldKeys.length > 0) {
@@ -851,6 +891,44 @@ export default class KinopoiskPlugin extends Plugin {
     return t === "serial" ? "TV_SERIES" : "FILM";
   }
 
+  /**
+   * Infer the note type of an untyped note from its Kinopoisk search results
+   * (task #82): all FILM -> "film", all TV_SERIES -> "serial". Mixed
+   * FILM+TV_SERIES results open a FilmSelectionModal — the picked film also
+   * decides the type. Empty results fall back to the "no entries" notice.
+   * The resolved type is reported via `onType`; `picked` is set only when the
+   * type came from a modal pick (the caller then processes that film
+   * directly), otherwise the usual best-film selection applies.
+   */
+  inferNoteType(
+    films: FilmInfo[],
+    filmName: string,
+    onType: (noteType: NoteType, picked?: FilmInfo) => void
+  ): void {
+    if (films.length === 0) {
+      new Notice(`No entries found for "${filmName}".`);
+      return;
+    }
+
+    const types = new Set(films.map((f) => f.type));
+    if (types.size === 1) {
+      onType(films[0].type === "TV_SERIES" ? "serial" : "film");
+      return;
+    }
+
+    // Mixed (or unknown) types: the user picks the title; its Kinopoisk type
+    // decides film vs serial.
+    const modal = new FilmSelectionModal(
+      this.app,
+      films,
+      (film) => {
+        onType(film.type === "TV_SERIES" ? "serial" : "film", film);
+      },
+      `Select a film or serial for "${filmName}"`
+    );
+    modal.open();
+  }
+
   // --- Per-type settings accessors (films vs serials) ---
 
   /** Field→property mapping that applies to a note of the given type. */
@@ -878,67 +956,103 @@ export default class KinopoiskPlugin extends Plugin {
 
     const content = await this.app.vault.read(file);
     const { frontmatter } = parseNote(content);
-    const noteType = this.detectNoteType(frontmatter);
-
-    if (!noteType) {
-      new Notice(
-        `This is not a film or serial note (expected "${this.settings.filmNoteProperty}" == "${this.settings.filmNoteValue}" or "${this.settings.serialNoteProperty}" == "${this.settings.serialNoteValue}").`
-      );
-      return;
-    }
+    const explicitType = this.detectNoteType(frontmatter);
 
     const filmName = file.basename;
     new Notice(
-      `Detected ${noteType} note. Searching Kinopoisk for "${filmName}"...`
+      explicitType !== null
+        ? `Detected ${explicitType} note. Searching Kinopoisk for "${filmName}"...`
+        : `Searching Kinopoisk for "${filmName}"...`
     );
 
     try {
       const searchResult = (await this.searchFilms(filmName)) as SearchResult;
+      const films = searchResult.films || [];
 
-      if (!searchResult.films || searchResult.films.length === 0) {
-        new Notice(`No entries found for "${filmName}".`);
+      // Continuation once the note type is known: `picked` is set when the
+      // type came from a FilmSelectionModal pick (mixed search results), in
+      // which case that film is processed directly; otherwise the usual
+      // best-film selection runs.
+      const continueWithType = (noteType: NoteType, picked?: FilmInfo) => {
+        if (picked) {
+          this.processFilmSelection(picked, file, filmName, noteType).catch(
+            (e) => {
+              console.error("Kinopoisk enrichment error:", e);
+            }
+          );
+          return;
+        }
+        this.selectBestFilm(films, file, filmName, noteType);
+      };
+
+      if (explicitType !== null) {
+        // Explicit type in the frontmatter is a manual override (safety net
+        // against Kinopoisk bugs and type-bound templates): never re-inferred.
+        if (films.length === 0) {
+          new Notice(`No entries found for "${filmName}".`);
+          return;
+        }
+        continueWithType(explicitType);
         return;
       }
 
-      const prefer = this.preferApiType(noteType);
-      const lower = filmName.toLowerCase();
-      // Exact name match, preferring the expected API type (TV_SERIES / FILM).
-      // (nameRu can be undefined for some API results — guard against it.)
-      let bestFilm = searchResult.films.find(
-        (f) => (f.nameRu || "").toLowerCase() === lower && f.type === prefer
-      );
-      if (!bestFilm) {
-        bestFilm = searchResult.films.find(
-          (f) => (f.nameRu || "").toLowerCase() === lower
-        );
-      }
-
-      if (!bestFilm && searchResult.films.length > 1) {
-        const label = noteType === "serial" ? "serial" : "film";
-        const modal = new FilmSelectionModal(
-          this.app,
-          searchResult.films,
-          (film) => {
-            // Handle rejections so the promise is not left floating.
-            this.processFilmSelection(film, file, filmName, noteType).catch(
-              (e) => {
-                console.error("Kinopoisk enrichment error:", e);
-              }
-            );
-          },
-          `Select a ${label}`
-        );
-        modal.open();
-        return;
-      }
-
-      if (!bestFilm) bestFilm = searchResult.films[0];
-      await this.processFilmSelection(bestFilm, file, filmName, noteType);
+      // Untyped note: infer the type from the search results (empty results
+      // fall back to the "no entries" notice inside inferNoteType).
+      this.inferNoteType(films, filmName, continueWithType);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(`❌ ${message}`, 10000);
       console.error("Kinopoisk enrichment error:", e);
     }
+  }
+
+  /**
+   * Continue enrichment once the note type is known: pick the best film from
+   * the search results (exact name match, preferring the API type that fits
+   * the note type). Ambiguous results open a selection modal.
+   */
+  private selectBestFilm(
+    films: FilmInfo[],
+    file: TFile,
+    filmName: string,
+    noteType: NoteType
+  ): void {
+    const prefer = this.preferApiType(noteType);
+    const lower = filmName.toLowerCase();
+    // Exact name match, preferring the expected API type (TV_SERIES / FILM).
+    // (nameRu can be undefined for some API results — guard against it.)
+    let bestFilm = films.find(
+      (f) => (f.nameRu || "").toLowerCase() === lower && f.type === prefer
+    );
+    if (!bestFilm) {
+      bestFilm = films.find((f) => (f.nameRu || "").toLowerCase() === lower);
+    }
+
+    if (!bestFilm && films.length > 1) {
+      const label = noteType === "serial" ? "serial" : "film";
+      const modal = new FilmSelectionModal(
+        this.app,
+        films,
+        (film) => {
+          // Handle rejections so the promise is not left floating.
+          this.processFilmSelection(film, file, filmName, noteType).catch(
+            (e) => {
+              console.error("Kinopoisk enrichment error:", e);
+            }
+          );
+        },
+        `Select a ${label}`
+      );
+      modal.open();
+      return;
+    }
+
+    if (!bestFilm) bestFilm = films[0];
+    this.processFilmSelection(bestFilm, file, filmName, noteType).catch(
+      (e) => {
+        console.error("Kinopoisk enrichment error:", e);
+      }
+    );
   }
 
   // --- Enrich an arbitrary file by vault path (external/headless callers) ---
@@ -1145,6 +1259,11 @@ export default class KinopoiskPlugin extends Plugin {
 
       const updates: Record<string, unknown> = {};
       const mapping = this.mappingForType(noteType);
+      // T13: the field picker gates which mapped fields enrichment writes.
+      const enabledFields =
+        noteType === "serial"
+          ? this.settings.serialFields
+          : this.settings.filmFields;
 
       // Placeholder names used in the template (task #91). Expanding them may
       // need the seasons/staff payloads, so the lazy-fetch conditions below
@@ -1158,6 +1277,8 @@ export default class KinopoiskPlugin extends Plugin {
         null;
       if (
         (noteType === "serial" &&
+          (enabledFields.includes("seasons") ||
+            enabledFields.includes("releasedSeasons")) &&
           (mapping["seasons"] || mapping["releasedSeasons"])) ||
         templatePlaceholders.has("seasons") ||
         templatePlaceholders.has("releasedSeasons")
@@ -1197,6 +1318,7 @@ export default class KinopoiskPlugin extends Plugin {
 
       for (const [fieldId, propName] of Object.entries(mapping)) {
         if (!propName || propName.trim() === "") continue;
+        if (!enabledFields.includes(fieldId)) continue; // picker: field off
 
         // Resolve the value from the shared sources (detail / season counts /
         // staff); null/empty results are skipped below.
@@ -1342,6 +1464,146 @@ export default class KinopoiskPlugin extends Plugin {
 
     new Notice(
       `✅ Done: ${success} enriched, ${skipped} skipped, ${failed} failed.`
+    );
+  }
+
+  // --- Refresh ratings (cache-aware, rating property only) ---
+
+  /**
+   * Refresh ONLY the Kinopoisk rating property for every film/serial note.
+   *
+   * Cache-aware (T16): a `film-<id>` record whose ts is inside the freshness
+   * window is considered up to date — the note is skipped with zero API calls.
+   * Stale/missing records fall through to the details endpoint and refresh the
+   * cache record (new ts). Only the rating property is rewritten (respecting
+   * overwriteExisting / missingProperty); all other frontmatter fields and the
+   * body are kept untouched.
+   *
+   * @param ageDays freshness window in days (the T18 settings combine the
+   *   days/months/years selector into it: days + months * 30 + years * 365).
+   */
+  async refreshRatings(ageDays: number): Promise<void> {
+    const files = this.app.vault.getMarkdownFiles();
+    const targets: { file: TFile; type: NoteType }[] = [];
+    for (const file of files) {
+      try {
+        const { frontmatter } = parseNote(await this.app.vault.read(file));
+        const t = this.detectNoteType(frontmatter);
+        if (t) targets.push({ file, type: t });
+      } catch {
+        // skip unreadable files
+      }
+    }
+
+    if (targets.length === 0) {
+      new Notice("No film or serial notes found.");
+      return;
+    }
+
+    const ageMs = ageDays * 24 * 60 * 60 * 1000;
+    let refreshed = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (const { file, type } of targets) {
+      try {
+        const content = await this.app.vault.read(file);
+        const { frontmatter } = parseNote(content);
+
+        // The rating property comes from the note type's mapping; default
+        // kp_rating. Checks run before any API call: when the write would not
+        // happen anyway, there is no reason to spend quota on it.
+        const ratingProp =
+          (this.mappingForType(type)["ratingKinopoisk"] || "").trim() ||
+          "kp_rating";
+        if (ratingProp in frontmatter) {
+          if (!this.settings.overwriteExisting) {
+            skipped++;
+            continue;
+          }
+        } else if (this.settings.missingProperty === "ignore") {
+          skipped++;
+          continue;
+        }
+
+        // filmId: the mapped Kinopoisk URL property (webUrl mapping), else
+        // search by basename.
+        const linkProp = this.enrichedMarkerProperty(type);
+        const linkValue = frontmatter[linkProp];
+        let filmId: string | null = null;
+        if (linkValue !== null && linkValue !== undefined) {
+          const m = String(linkValue).match(/(\d+)/);
+          if (m) filmId = m[1];
+        }
+        if (!filmId) {
+          const films =
+            ((await this.searchFilms(file.basename)) as SearchResult).films ||
+            [];
+          const prefer = this.preferApiType(type);
+          const lower = file.basename.toLowerCase();
+          const bestFilm =
+            films.find(
+              (f) =>
+                (f.nameRu || "").toLowerCase() === lower && f.type === prefer
+            ) ||
+            films.find((f) => (f.nameRu || "").toLowerCase() === lower) ||
+            films[0];
+          if (!bestFilm) {
+            failed++;
+            continue;
+          }
+          filmId = bestFilm.filmId;
+        }
+
+        // Cache-aware gate (T16 ts): a record whose ts is inside the window
+        // is fresh — skip the note with zero API calls. Legacy records carry
+        // no ts, so their age is unknown and they count as stale.
+        const cacheKey = `film-${filmId}`;
+        const record = await readCacheRecord(this.settings, this.app, cacheKey);
+        let ts: number | null = null;
+        if (
+          record !== null &&
+          typeof record === "object" &&
+          !Array.isArray(record)
+        ) {
+          const cand = (record as { ts?: unknown }).ts;
+          if (typeof cand === "number") ts = cand;
+        }
+        if (ts !== null && Date.now() - ts < ageMs) {
+          skipped++;
+          continue;
+        }
+
+        // Stale/missing: fetch details and refresh the cache record (new ts).
+        const detail = (await kinopoiskRequest(
+          this.settings,
+          `/api/v2.2/films/${filmId}`
+        )) as FilmDetail;
+        await setCache(this.settings, this.app, cacheKey, detail);
+
+        const rating = detail.ratingKinopoisk;
+        if (rating === null || rating === undefined || rating === "") {
+          // Never wipe an existing rating with an empty value.
+          skipped++;
+          continue;
+        }
+
+        // Write the rating property only — rebuildNote keeps every other
+        // frontmatter value and the body as-is.
+        const newContent = rebuildNote(content, {
+          [ratingProp]: String(rating),
+        });
+        await this.app.vault.process(file, () => newContent);
+        refreshed++;
+      } catch (e) {
+        failed++;
+        const message = e instanceof Error ? e.message : String(e);
+        console.error(`Failed to refresh rating for "${file.path}":`, message);
+      }
+    }
+
+    new Notice(
+      `Rating refresh done: ${refreshed} updated, ${skipped} skipped, ${failed} failed.`
     );
   }
 
@@ -1855,6 +2117,7 @@ class KinopoiskSettingsTab extends PluginSettingTab {
       const label = t === "film" ? "Films" : "Serials";
       const btn = tabRow.createEl("button", { text: label });
       const active = t === this.activeMappingType;
+      btn.setAttr("aria-pressed", active ? "true" : "false");
       btn.setCssStyles({
         padding: "4px 14px",
         borderRadius: "6px",
@@ -1896,7 +2159,22 @@ class KinopoiskSettingsTab extends PluginSettingTab {
         this.mappingContentEl.createDiv({
           text: `Failed to load property list: ${message}`,
         });
+        const retry = this.mappingContentEl.createEl("button", { text: "Retry" });
+        retry.setCssStyles({ marginTop: "6px", cursor: "pointer" });
+        retry.onclick = () => this.renderMappingTabs();
       });
+  }
+
+  // Uppercase muted group heading (picker sections, mapping sections).
+  private createGroupHeading(parent: HTMLElement, title: string): void {
+    const heading = parent.createDiv({ text: title });
+    heading.setCssStyles({
+      fontSize: "12px",
+      textTransform: "uppercase",
+      letterSpacing: "0.5px",
+      color: "var(--text-muted)",
+      margin: "14px 0 4px 8px",
+    });
   }
 
   private renderMappingContent(): void {
@@ -1905,20 +2183,25 @@ class KinopoiskSettingsTab extends PluginSettingTab {
     content.empty();
 
     const mapping = this.mappingForActiveType();
-    const mappedCount = Object.entries(mapping).filter(
-      ([, v]) => (v || "").trim() !== ""
-    ).length;
+    const fields =
+      this.activeMappingType === "serial"
+        ? this.plugin.settings.serialFields
+        : this.plugin.settings.filmFields;
 
-    const summary = content.createDiv({
-      cls: "text-muted",
-      text: `${mappedCount} of ${API_FIELDS.length} fields mapped. Type a property name to map a field; leave empty to disable it.`,
-    });
-    summary.setCssStyles({ marginBottom: "8px" });
-
+    // Field groups (T13 spec §4). Ids not yet in API_FIELDS (T12 additions)
+    // are skipped until they land.
     const groups: { title: string; ids: string[] }[] = [
       {
         title: "Core",
-        ids: ["webUrl", "nameRu", "nameEn", "year", "type", "filmLength"],
+        ids: [
+          "webUrl",
+          "nameRu",
+          "nameEn",
+          "year",
+          "type",
+          "filmLength",
+          "releaseYear",
+        ],
       },
       {
         title: "Ratings",
@@ -1930,8 +2213,11 @@ class KinopoiskSettingsTab extends PluginSettingTab {
           "ratingMpaa",
         ],
       },
-      { title: "Text", ids: ["description", "shortDescription", "slogan"] },
-      { title: "Lists", ids: ["countries", "genres"] },
+      {
+        title: "Text",
+        ids: ["description", "shortDescription", "slogan", "director"],
+      },
+      { title: "Lists", ids: ["countries", "genres", "actors"] },
       { title: "Media", ids: ["posterUrl"] },
     ];
     // TV-series only fields: shown on the Serials tab only (a film note has no
@@ -1943,54 +2229,171 @@ class KinopoiskSettingsTab extends PluginSettingTab {
       });
     }
 
+    // Summary: {k} of {m} fields mapped (m = selected, k = mapped among them).
+    const mappedCount = fields.filter(
+      (id) => (mapping[id] || "").trim() !== ""
+    ).length;
+    const summary = content.createDiv({
+      cls: "text-muted",
+      text: `${mappedCount} of ${fields.length} fields mapped. Leave a field empty to skip it.`,
+    });
+    summary.setCssStyles({ marginBottom: "8px" });
+
+    // --- Fields picker: tick the fields to include (add/remove) ---
+    this.createGroupHeading(content, "Fields");
+    const grid = content.createDiv({ cls: "kinopoisk-field-picker" });
+    grid.setCssStyles({
+      display: "grid",
+      // 2 columns when the settings modal is wide enough, 1 when narrow.
+      gridTemplateColumns:
+        content.clientWidth >= 560 ? "repeat(2, minmax(0, 1fr))" : "1fr",
+      columnGap: "12px",
+      padding: "0 8px",
+    });
     for (const group of groups) {
-      const heading = content.createDiv({ text: group.title });
-      heading.setCssStyles({
+      const ids = group.ids.filter((id) => API_FIELDS.some((f) => f.id === id));
+      if (ids.length === 0) continue;
+      const gh = grid.createDiv({ text: group.title });
+      gh.setCssStyles({
+        gridColumn: "1 / -1",
         fontSize: "12px",
         textTransform: "uppercase",
         letterSpacing: "0.5px",
         color: "var(--text-muted)",
-        margin: "14px 0 4px 8px",
+        margin: "6px 0 2px",
       });
-      for (const id of group.ids) {
-        const field = API_FIELDS.find((f) => f.id === id);
-        if (!field) continue;
-        const current = mapping[id] || "";
-        new Setting(content)
-          .setName(field.label)
-          .addText((text) => {
-            text
-              .setPlaceholder("off")
-              .setValue(current)
-              .onChange(async (value) => {
-                if (value.trim() === "") {
-                  delete mapping[id];
-                } else {
-                  mapping[id] = value;
-                }
-                await this.plugin.saveData(this.plugin.settings);
-              });
-            new PropertySuggest(this.app, text.inputEl, this.mappedProps);
-          });
+      for (const id of ids) {
+        const field = API_FIELDS.find((f) => f.id === id)!;
+        const row = grid.createDiv();
+        row.setCssStyles({
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          padding: "2px 0",
+        });
+        // Accessible name = field label only; the mapping hint is a sibling,
+        // not part of the label (spec §9).
+        const lab = row.createEl("label");
+        lab.setCssStyles({
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          cursor: "pointer",
+          fontSize: "13px",
+        });
+        const cb = lab.createEl("input", { attr: { type: "checkbox" } });
+        cb.checked = fields.includes(id);
+        lab.createEl("span", { text: field.label });
+        const hint = row.createEl("span", {
+          cls: "text-muted",
+          text: `→ ${(mapping[id] || "").trim() || "off"}`,
+        });
+        hint.setCssStyles({ fontSize: "12px" });
+        cb.addEventListener("change", async () => {
+          const idx = fields.indexOf(id);
+          if (cb.checked && idx === -1) fields.push(id);
+          if (!cb.checked && idx !== -1) fields.splice(idx, 1);
+          await this.plugin.saveData(this.plugin.settings);
+          // Re-render the mapping content only (no full update()).
+          this.renderMappingContent();
+        });
       }
     }
 
-    // Reset-to-defaults button for the active type.
+    // --- Mapping rows: only the selected fields ---
+    this.createGroupHeading(content, "Mapping");
+    if (fields.length === 0) {
+      content.createDiv({
+        cls: "text-muted",
+        text: "No fields selected. Tick fields above to map them.",
+      });
+    } else {
+      // Duplicate-property owners among selected fields (spec state 3):
+      // warning under both inputs, saving stays allowed.
+      const ownersByProp: Record<string, string[]> = {};
+      for (const id of fields) {
+        const prop = (mapping[id] || "").trim();
+        if (prop) {
+          if (!ownersByProp[prop]) ownersByProp[prop] = [];
+          ownersByProp[prop].push(id);
+        }
+      }
+
+      for (const group of groups) {
+        for (const id of group.ids) {
+          if (!fields.includes(id)) continue;
+          const field = API_FIELDS.find((f) => f.id === id);
+          if (!field) continue;
+          const current = mapping[id] || "";
+          const inputBox: { el: HTMLInputElement | null } = { el: null };
+          // Wrapper so the duplicate warning sits below the whole row.
+          const rowWrap = content.createDiv();
+          new Setting(rowWrap)
+            .setName(field.label)
+            .addText((text) => {
+              text
+                .setPlaceholder("off")
+                .setValue(current)
+                .onChange(async (value) => {
+                  const v = value.trim();
+                  if (v === "") {
+                    delete mapping[id];
+                  } else {
+                    mapping[id] = v;
+                  }
+                  await this.plugin.saveData(this.plugin.settings);
+                });
+              new PropertySuggest(this.app, text.inputEl, this.mappedProps);
+              inputBox.el = text.inputEl;
+            });
+          const prop = current.trim();
+          const owners = prop ? ownersByProp[prop] : undefined;
+          if (owners && owners.length > 1) {
+            const otherId = owners.find((oid) => oid !== id) ?? id;
+            const otherLabel =
+              API_FIELDS.find((f) => f.id === otherId)?.label ?? otherId;
+            const warnId = `kinopoisk-dup-prop-${this.activeMappingType}-${id}`;
+            const warn = rowWrap.createDiv({
+              text: `⚠ Property "${prop}" is already used by "${otherLabel}".`,
+            });
+            warn.id = warnId;
+            warn.setCssStyles({
+              color: "var(--text-muted)",
+              fontSize: "12px",
+              margin: "2px 0 4px",
+            });
+            inputBox.el?.setAttribute("aria-describedby", warnId);
+          }
+        }
+      }
+    }
+
+    // Reset-to-defaults button for the active type (fields AND mapping).
     new Setting(content)
       .setName("Reset to defaults")
-      .setDesc("Restore the default field→property mapping for this note type.")
+      .setDesc("Restore the default fields and mapping for this note type.")
       .addButton((btn) => {
         btn
           .setButtonText("Reset")
           .setCta()
           .onClick(async () => {
             const current = this.mappingForActiveType();
+            const currentFields =
+              this.activeMappingType === "serial"
+                ? this.plugin.settings.serialFields
+                : this.plugin.settings.filmFields;
             const defaultsSource =
               this.activeMappingType === "serial"
                 ? DEFAULT_SETTINGS.serialMapping
                 : DEFAULT_SETTINGS.filmMapping;
+            const defaultsFields =
+              this.activeMappingType === "serial"
+                ? DEFAULT_SETTINGS.serialFields
+                : DEFAULT_SETTINGS.filmFields;
             for (const k of Object.keys(current)) delete current[k];
             Object.assign(current, { ...defaultsSource });
+            currentFields.length = 0;
+            currentFields.push(...defaultsFields);
             await this.plugin.saveData(this.plugin.settings);
             this.renderMappingContent();
           });

@@ -108,6 +108,9 @@ function makePlugin(vault, overrides) {
     },
     overrides || {}
   );
+  // T13 migration default: picker keys fall back to the mapping keys.
+  if (!p.settings.filmFields) p.settings.filmFields = Object.keys(p.settings.filmMapping);
+  if (!p.settings.serialFields) p.settings.serialFields = Object.keys(p.settings.serialMapping);
   return p;
 }
 
