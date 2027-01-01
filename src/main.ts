@@ -803,6 +803,53 @@ export default class KinopoiskPlugin extends Plugin {
     }
   }
 
+  // --- Enrich an arbitrary file by vault path (external/headless callers) ---
+
+  async enrichFileByPath(path: string): Promise<void> {
+    const abstract = this.app.vault.getAbstractFileByPath(path);
+    if (!(abstract instanceof TFile)) {
+      new Notice(`File not found: ${path}`);
+      console.warn("enrichFileByPath: file not found:", path);
+      return;
+    }
+
+    try {
+      const content = await this.app.vault.read(abstract);
+      const { frontmatter } = parseNote(content);
+      const noteType = this.detectNoteType(frontmatter);
+
+      if (!noteType) {
+        new Notice(`Not a film or serial note: ${path}`);
+        return;
+      }
+
+      const filmName = abstract.basename;
+      const searchResult = (await this.searchFilms(filmName)) as SearchResult;
+
+      if (!searchResult.films || searchResult.films.length === 0) {
+        new Notice(`No entries found for "${filmName}".`);
+        return;
+      }
+
+      const prefer = this.preferApiType(noteType);
+      const lower = filmName.toLowerCase();
+      const bestFilm =
+        searchResult.films.find(
+          (f) => (f.nameRu || "").toLowerCase() === lower && f.type === prefer
+        ) ||
+        searchResult.films.find(
+          (f) => (f.nameRu || "").toLowerCase() === lower
+        ) ||
+        searchResult.films[0];
+
+      await this.processFilmSelection(bestFilm, abstract, filmName, noteType);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      new Notice(`❌ ${message}`, 10000);
+      console.error("Kinopoisk enrichment error:", e);
+    }
+  }
+
   // --- Seasons (TV series) ---
 
   // Fetch the seasons payload for a TV series (cached). Returns null when the
