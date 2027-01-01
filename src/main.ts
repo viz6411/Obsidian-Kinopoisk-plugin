@@ -713,6 +713,44 @@ export default class KinopoiskPlugin extends Plugin {
     return t === "serial" ? "TV_SERIES" : "FILM";
   }
 
+  /**
+   * Infer the note type of an untyped note from its Kinopoisk search results
+   * (task #82): all FILM -> "film", all TV_SERIES -> "serial". Mixed
+   * FILM+TV_SERIES results open a FilmSelectionModal — the picked film also
+   * decides the type. Empty results fall back to the "no entries" notice.
+   * The resolved type is reported via `onType`; `picked` is set only when the
+   * type came from a modal pick (the caller then processes that film
+   * directly), otherwise the usual best-film selection applies.
+   */
+  inferNoteType(
+    films: FilmInfo[],
+    filmName: string,
+    onType: (noteType: NoteType, picked?: FilmInfo) => void
+  ): void {
+    if (films.length === 0) {
+      new Notice(`No entries found for "${filmName}".`);
+      return;
+    }
+
+    const types = new Set(films.map((f) => f.type));
+    if (types.size === 1) {
+      onType(films[0].type === "TV_SERIES" ? "serial" : "film");
+      return;
+    }
+
+    // Mixed (or unknown) types: the user picks the title; its Kinopoisk type
+    // decides film vs serial.
+    const modal = new FilmSelectionModal(
+      this.app,
+      films,
+      (film) => {
+        onType(film.type === "TV_SERIES" ? "serial" : "film", film);
+      },
+      `Select a film or serial for "${filmName}"`
+    );
+    modal.open();
+  }
+
   // --- Per-type settings accessors (films vs serials) ---
 
   /** Field→property mapping that applies to a note of the given type. */
@@ -740,67 +778,103 @@ export default class KinopoiskPlugin extends Plugin {
 
     const content = await this.app.vault.read(file);
     const { frontmatter } = parseNote(content);
-    const noteType = this.detectNoteType(frontmatter);
-
-    if (!noteType) {
-      new Notice(
-        `This is not a film or serial note (expected "${this.settings.filmNoteProperty}" == "${this.settings.filmNoteValue}" or "${this.settings.serialNoteProperty}" == "${this.settings.serialNoteValue}").`
-      );
-      return;
-    }
+    const explicitType = this.detectNoteType(frontmatter);
 
     const filmName = file.basename;
     new Notice(
-      `Detected ${noteType} note. Searching Kinopoisk for "${filmName}"...`
+      explicitType !== null
+        ? `Detected ${explicitType} note. Searching Kinopoisk for "${filmName}"...`
+        : `Searching Kinopoisk for "${filmName}"...`
     );
 
     try {
       const searchResult = (await this.searchFilms(filmName)) as SearchResult;
+      const films = searchResult.films || [];
 
-      if (!searchResult.films || searchResult.films.length === 0) {
-        new Notice(`No entries found for "${filmName}".`);
+      // Continuation once the note type is known: `picked` is set when the
+      // type came from a FilmSelectionModal pick (mixed search results), in
+      // which case that film is processed directly; otherwise the usual
+      // best-film selection runs.
+      const continueWithType = (noteType: NoteType, picked?: FilmInfo) => {
+        if (picked) {
+          this.processFilmSelection(picked, file, filmName, noteType).catch(
+            (e) => {
+              console.error("Kinopoisk enrichment error:", e);
+            }
+          );
+          return;
+        }
+        this.selectBestFilm(films, file, filmName, noteType);
+      };
+
+      if (explicitType !== null) {
+        // Explicit type in the frontmatter is a manual override (safety net
+        // against Kinopoisk bugs and type-bound templates): never re-inferred.
+        if (films.length === 0) {
+          new Notice(`No entries found for "${filmName}".`);
+          return;
+        }
+        continueWithType(explicitType);
         return;
       }
 
-      const prefer = this.preferApiType(noteType);
-      const lower = filmName.toLowerCase();
-      // Exact name match, preferring the expected API type (TV_SERIES / FILM).
-      // (nameRu can be undefined for some API results — guard against it.)
-      let bestFilm = searchResult.films.find(
-        (f) => (f.nameRu || "").toLowerCase() === lower && f.type === prefer
-      );
-      if (!bestFilm) {
-        bestFilm = searchResult.films.find(
-          (f) => (f.nameRu || "").toLowerCase() === lower
-        );
-      }
-
-      if (!bestFilm && searchResult.films.length > 1) {
-        const label = noteType === "serial" ? "serial" : "film";
-        const modal = new FilmSelectionModal(
-          this.app,
-          searchResult.films,
-          (film) => {
-            // Handle rejections so the promise is not left floating.
-            this.processFilmSelection(film, file, filmName, noteType).catch(
-              (e) => {
-                console.error("Kinopoisk enrichment error:", e);
-              }
-            );
-          },
-          `Select a ${label}`
-        );
-        modal.open();
-        return;
-      }
-
-      if (!bestFilm) bestFilm = searchResult.films[0];
-      await this.processFilmSelection(bestFilm, file, filmName, noteType);
+      // Untyped note: infer the type from the search results (empty results
+      // fall back to the "no entries" notice inside inferNoteType).
+      this.inferNoteType(films, filmName, continueWithType);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(`❌ ${message}`, 10000);
       console.error("Kinopoisk enrichment error:", e);
     }
+  }
+
+  /**
+   * Continue enrichment once the note type is known: pick the best film from
+   * the search results (exact name match, preferring the API type that fits
+   * the note type). Ambiguous results open a selection modal.
+   */
+  private selectBestFilm(
+    films: FilmInfo[],
+    file: TFile,
+    filmName: string,
+    noteType: NoteType
+  ): void {
+    const prefer = this.preferApiType(noteType);
+    const lower = filmName.toLowerCase();
+    // Exact name match, preferring the expected API type (TV_SERIES / FILM).
+    // (nameRu can be undefined for some API results — guard against it.)
+    let bestFilm = films.find(
+      (f) => (f.nameRu || "").toLowerCase() === lower && f.type === prefer
+    );
+    if (!bestFilm) {
+      bestFilm = films.find((f) => (f.nameRu || "").toLowerCase() === lower);
+    }
+
+    if (!bestFilm && films.length > 1) {
+      const label = noteType === "serial" ? "serial" : "film";
+      const modal = new FilmSelectionModal(
+        this.app,
+        films,
+        (film) => {
+          // Handle rejections so the promise is not left floating.
+          this.processFilmSelection(film, file, filmName, noteType).catch(
+            (e) => {
+              console.error("Kinopoisk enrichment error:", e);
+            }
+          );
+        },
+        `Select a ${label}`
+      );
+      modal.open();
+      return;
+    }
+
+    if (!bestFilm) bestFilm = films[0];
+    this.processFilmSelection(bestFilm, file, filmName, noteType).catch(
+      (e) => {
+        console.error("Kinopoisk enrichment error:", e);
+      }
+    );
   }
 
   // --- Enrich an arbitrary file by vault path (external/headless callers) ---

@@ -30,7 +30,23 @@ module.exports = {
   TFile,
   Plugin,
   Notice,
-  Modal: class {},
+  // Records instances so harnesses can inspect/open selection modals
+  // (FilmSelectionModal extends Modal).
+  Modal: class {
+    constructor(app) {
+      this.app = app;
+      // eslint-disable-next-line no-undef
+      globalThis.__modals = globalThis.__modals || [];
+      // eslint-disable-next-line no-undef
+      globalThis.__modals.push(this);
+    }
+    open() {
+      this.__opened = true;
+    }
+    close() {
+      this.__closed = true;
+    }
+  },
   AbstractInputSuggest: class {},
   Setting: class {},
   PluginSettingTab: class {},
