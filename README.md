@@ -81,7 +81,7 @@ If a mapped property is absent from the template, **Missing property behavior** 
 The plugin exposes a public method `enrichFileByPath(path)` on the plugin instance, so any note can be enriched by its vault path **without opening it** — useful for scripts and headless automation via the official Obsidian CLI:
 
 ```bash
-obsidian eval code="app.plugins.plugins['kinopoisk-enricher'].enrichFileByPath('Notes/Фильм.md')"
+obsidian eval code="app.plugins.plugins['kinopoisk-enricher'].enrichFileByPath('Notes/Film.md')"
 ```
 
 The method resolves the note by path, auto-detects film vs serial, searches Kinopoisk by the note's title and applies the same matching and mapping logic as the regular commands. If the file is missing, the note is not a film/serial note, or nothing is found, a notice is shown and nothing is written.

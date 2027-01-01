@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1 — 2027-01-01
+
+### Changed
+- README: English example path in the Automation & CLI section (`Notes/Film.md`)
+
 ## 0.11.0 — 2027-01-01
 
 ### Added
