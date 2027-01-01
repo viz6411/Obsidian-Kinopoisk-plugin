@@ -1343,8 +1343,20 @@ export default class KinopoiskPlugin extends Plugin {
       return;
     }
 
+    // T11 pre-pass: estimate the API calls the batch will make — one search
+    // request per target whose `search-<name>` record is absent (cache miss,
+    // task #83 keys). Details are estimated via the search cache; no
+    // separate detail probe, no inference/cache logic duplicated (T7-T10).
+    let searchMisses = 0;
+    for (const target of targets) {
+      const cacheKey = `search-${encodeURIComponent(target.file.basename)}`;
+      if ((await getCache(this.settings, this.app, cacheKey)) == null) {
+        searchMisses++;
+      }
+    }
+
     new Notice(
-      `Found ${targets.length} ${kind === "all" ? "film/serial" : kind} note(s). Starting enrichment...`
+      `Found ${targets.length} ${kind === "all" ? "film/serial" : kind} note(s); ~${searchMisses} API request(s) needed (search cache miss). Starting enrichment...`
     );
 
     let success = 0;
