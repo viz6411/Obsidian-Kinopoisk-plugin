@@ -751,6 +751,13 @@ export default class KinopoiskPlugin extends Plugin {
 
     this.settings = Object.assign({}, DEFAULT_SETTINGS, rawData);
 
+    // Object.assign shares the DEFAULT_SETTINGS array reference when the key
+    // is absent, and the settings tab mutates apiKeys in place (push/splice) —
+    // that would pollute the defaults for later loads. Hand out a copy.
+    if (!Array.isArray(rawData.apiKeys)) {
+      this.settings.apiKeys = [...DEFAULT_SETTINGS.apiKeys];
+    }
+
     if (this.settings.apiKeys.length === 0 && oldKeys.length > 0) {
       this.settings.apiKeys = oldKeys;
     }

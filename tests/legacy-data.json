@@ -1,0 +1,31 @@
+{
+  "apiKeys": ["KEY-LEGACY-1"],
+  "posterDir": "My_posters",
+  "serialPosterDir": "My_tv_posters",
+  "cacheDir": ".my-cache",
+  "autoCache": false,
+  "filmMapping": {
+    "webUrl": "kinopoisk",
+    "ratingKinopoisk": "kp_rating",
+    "description": "description",
+    "posterUrl": "poster"
+  },
+  "serialMapping": {
+    "webUrl": "kinopoisk",
+    "ratingKinopoisk": "kp_rating",
+    "description": "description",
+    "posterUrl": "poster",
+    "seasons": "seasons",
+    "releasedSeasons": "released_seasons"
+  },
+  "overwriteExisting": false,
+  "missingProperty": "ignore",
+  "checkUpdatesOnStartup": false,
+  "filmNoteProperty": "type",
+  "filmNoteValue": "movie",
+  "serialNoteProperty": "genre",
+  "serialNoteValue": "tv",
+  "filmTemplate": "Templates/film.md",
+  "serialTemplate": "",
+  "seasonsFieldsMigrated": true
+}
