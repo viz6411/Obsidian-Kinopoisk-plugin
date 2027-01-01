@@ -106,7 +106,14 @@ async function main() {
       ],
       ["Films/Тест.md", "---\ntype: film\nstatus: watching\n---\n\nMy body\n"],
     ]);
-    globalThis.__fakeDetail = { ratingKinopoisk: "8.1", description: "API desc" };
+    // Detail is the full API payload (superset of the search result): it
+    // carries nameRu/year needed by the {{title}}/{{year}} placeholders.
+    globalThis.__fakeDetail = {
+      nameRu: "Тест",
+      year: 2020,
+      ratingKinopoisk: "8.1",
+      description: "API desc",
+    };
     const vault = makeVault(files);
     const plugin = makePlugin(vault, {
       filmTemplate: "Templates/film.md",
@@ -117,11 +124,11 @@ async function main() {
     assert.strictEqual(out.type, "film", "S1: note type preserved");
     assert.strictEqual(out.status, "watching", "S1: note value beats template (priority)");
     assert.strictEqual(String(out.rating), "8.1", "S1: API fills mapped field over template base");
-    assert.strictEqual(out.title, "A film about {{title}}", "S1: placeholder NOT expanded");
+    assert.strictEqual(out.title, "A film about Тест", "S1: {{title}} placeholder expanded (task #91)");
     assert.strictEqual(out.genres, "drama", "S1: template-only property kept");
     assert.strictEqual(out.description, "API desc", "S1: missingProperty=add fills new field");
     assert.strictEqual(body, "\nMy body\n", "S1: body preserved");
-    console.log("S1 OK: template base + note priority + API fill, placeholders literal");
+    console.log("S1 OK: template base + note priority + API fill, {{title}} expanded");
   }
 
   // S2: no template -> current behavior unchanged (only mapped updates).
