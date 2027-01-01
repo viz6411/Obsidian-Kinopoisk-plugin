@@ -1,7 +1,7 @@
 {
   "id": "kinopoisk-enricher",
   "name": "Kinopoisk Film Enricher",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "minAppVersion": "1.13.0",
   "description": "Enrich film notes with data from Kinopoisk (description, rating, poster, link). Flexible field-to-property mapping, dynamic API keys, configurable overwrite behavior.",
   "author": "viz6411",
