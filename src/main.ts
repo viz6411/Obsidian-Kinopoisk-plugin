@@ -166,6 +166,11 @@ interface KinopoiskPluginSettings {
   // One-time flag: the 0.8.0 seasons-field migration has already run for this
   // install, so a seasons field the user later disabled is not revived on load.
   seasonsFieldsMigrated: boolean;
+  // T18 age selector for the rating refresh: combined into one window at
+  // invocation (days + months * 30 + years * 365); at least one must be > 0.
+  ratingRefreshDays: number;
+  ratingRefreshMonths: number;
+  ratingRefreshYears: number;
 }
 
 const DEFAULT_SETTINGS: KinopoiskPluginSettings = {
@@ -208,6 +213,9 @@ const DEFAULT_SETTINGS: KinopoiskPluginSettings = {
   filmTemplate: "",
   serialTemplate: "",
   seasonsFieldsMigrated: false,
+  ratingRefreshDays: 0,
+  ratingRefreshMonths: 0,
+  ratingRefreshYears: 0,
 };
 
 // --- Update check ---
@@ -1691,6 +1699,46 @@ class KinopoiskSettingsTab extends PluginSettingTab {
             name: "Check for updates on startup",
             desc: "Automatically check GitHub for a newer release when the plugin loads.",
             control: { key: "checkUpdatesOnStartup", type: "toggle", defaultValue: true },
+          },
+        ],
+      },
+      // --- Rating refresh (T18: age selector -> refreshRatings from T17) ---
+      {
+        type: "group",
+        heading: "Rating refresh",
+        desc: "Bulk-refresh the rating property of every film and serial note. The age selector defines the freshness window: days + months * 30 + years * 365; at least one value must be greater than 0.",
+        items: [
+          {
+            name: "Age (days)",
+            desc: "Day component of the freshness window (0 to skip this component).",
+            control: { key: "ratingRefreshDays", type: "number", min: 0, step: 1, defaultValue: 0 },
+          },
+          {
+            name: "Age (months)",
+            desc: "Month component of the freshness window (0 to skip this component); 1 month counts as 30 days.",
+            control: { key: "ratingRefreshMonths", type: "number", min: 0, step: 1, defaultValue: 0 },
+          },
+          {
+            name: "Age (years)",
+            desc: "Year component of the freshness window (0 to skip this component); 1 year counts as 365 days.",
+            control: { key: "ratingRefreshYears", type: "number", min: 0, step: 1, defaultValue: 0 },
+          },
+          {
+            name: "Refresh ratings",
+            desc: "Refresh the rating property of all film and serial notes whose cached record is older than the age above (or missing).",
+            action: () => {
+              const days = this.plugin.settings.ratingRefreshDays;
+              const months = this.plugin.settings.ratingRefreshMonths;
+              const years = this.plugin.settings.ratingRefreshYears;
+              if (days <= 0 && months <= 0 && years <= 0) {
+                new Notice(
+                  "Set at least one of days, months, or years to a value greater than 0.",
+                  8000
+                );
+                return;
+              }
+              void this.plugin.refreshRatings(days + months * 30 + years * 365);
+            },
           },
         ],
       },
