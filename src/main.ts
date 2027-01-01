@@ -41,6 +41,16 @@ interface FilmDetail extends FilmInfo {
   [key: string]: unknown;
 }
 
+// One cast/crew entry from /api/v1/staff?filmId= — the documented per-film
+// endpoint (the film payload itself has no director/cast fields, and there is
+// no /films/{id}/persons route). `professionKey` discriminates the role
+// (ACTOR, DIRECTOR, WRITER, ...); names may be null, so both are read.
+interface StaffEntry {
+  nameRu: string | null;
+  nameEn: string | null;
+  professionKey: string;
+}
+
 interface SearchResult {
   pagesCount: number;
   searchFilmsCountResult: number;
@@ -115,6 +125,9 @@ const API_FIELDS: ApiFieldDef[] = [
   { id: "description", label: "Description" },
   { id: "shortDescription", label: "Short description" },
   { id: "slogan", label: "Slogan" },
+  // Computed from /api/v1/staff (lazy, cached under `staff-<id>`).
+  { id: "director", label: "Director" },
+  { id: "actors", label: "Actors (top 5)" },
   { id: "countries", label: "Countries" },
   { id: "genres", label: "Genres" },
   { id: "posterUrl", label: "Poster" },
@@ -322,12 +335,53 @@ function parseNote(content: string): ParsedNote {
   return { frontmatter: {}, body: content };
 }
 
+// Scalar YAML formatting: quote values that would otherwise be ambiguous
+// (empty, containing ":"/"#", leading space, or already quoted).
+function formatScalar(str: string): string {
+  if (
+    str === "" ||
+    str.includes(":") ||
+    str.includes("#") ||
+    str.startsWith(" ") ||
+    str.startsWith('"')
+  ) {
+    const escaped = str.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return `"${escaped}"`;
+  }
+  return str;
+}
+
+// Stringify a mapped API value for a scalar frontmatter property. List items
+// may be objects (genres/countries arrive as [{genre}/{country}]); flatten
+// them to their string part and join. Plain values keep String() behavior.
+function stringifyValue(val: unknown): string {
+  if (Array.isArray(val)) {
+    return val
+      .map((v) =>
+        v !== null && typeof v === "object"
+          ? Object.values(v).find((x) => typeof x === "string") ?? ""
+          : String(v)
+      )
+      .join(",");
+  }
+  return String(val);
+}
+
 function serializeFrontmatter(data: Record<string, unknown>): string {
   const lines: string[] = [];
   for (const [key, value] of Object.entries(data)) {
     // Preserve empty properties (e.g. "rating:") instead of dropping them.
     if (value === null || value === undefined) {
       lines.push(`${key}:`);
+      continue;
+    }
+    // Arrays are written as YAML block lists — Obsidian's list-property
+    // format (e.g. the top-5 actors field). Item scalars reuse formatScalar.
+    if (Array.isArray(value)) {
+      lines.push(`${key}:`);
+      for (const item of value) {
+        lines.push(`  - ${formatScalar(item === null || item === undefined ? "" : String(item))}`);
+      }
       continue;
     }
     const str = String(value);
@@ -348,25 +402,14 @@ function serializeFrontmatter(data: Record<string, unknown>): string {
       }
       continue;
     }
-    if (
-      str === "" ||
-      str.includes(":") ||
-      str.includes("#") ||
-      str.startsWith(" ") ||
-      str.startsWith('"')
-    ) {
-      const escaped = str.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-      lines.push(`${key}: "${escaped}"`);
-    } else {
-      lines.push(`${key}: ${str}`);
-    }
+    lines.push(`${key}: ${formatScalar(str)}`);
   }
   return lines.join("\n");
 }
 
 function rebuildNote(
   original: string,
-  updates: Record<string, string>,
+  updates: Record<string, unknown>,
   base: Record<string, unknown> = {}
 ): string {
   const { frontmatter, body } = parseNote(original);
@@ -874,6 +917,29 @@ export default class KinopoiskPlugin extends Plugin {
     return data;
   }
 
+  // Fetch the cast/crew payload for a film (cached under its own key so the
+  // film-<id> cache format stays untouched). Returns null when the endpoint is
+  // unavailable so the director/actors fields are simply skipped.
+  async fetchStaff(filmId: string): Promise<StaffEntry[] | null> {
+    const cached = (await getCache(this.settings, this.app, `staff-${filmId}`)) as
+      | StaffEntry[]
+      | null;
+    if (cached) return cached;
+    let data: unknown;
+    try {
+      data = await kinopoiskRequest(
+        this.settings,
+        `/api/v1/staff?filmId=${filmId}`
+      );
+    } catch (e) {
+      console.warn(`Staff endpoint unavailable for ${filmId}:`, e);
+      return null;
+    }
+    if (!Array.isArray(data)) return null;
+    await setCache(this.settings, this.app, `staff-${filmId}`, data);
+    return data as StaffEntry[];
+  }
+
   // Compute the two season counts per the user's definitions:
   //   seasons            = all seasons except the pilot (number 0)
   //   releasedSeasons    = seasons (except the pilot) that have already aired,
@@ -981,7 +1047,7 @@ export default class KinopoiskPlugin extends Plugin {
         ? { ...templateFm, ...frontmatter }
         : frontmatter;
 
-      const updates: Record<string, string> = {};
+      const updates: Record<string, unknown> = {};
       const mapping = this.mappingForType(noteType);
 
       // TV-series only: fetch season data once and expose it as two computed
@@ -996,11 +1062,18 @@ export default class KinopoiskPlugin extends Plugin {
         if (resp) seasonCounts = KinopoiskPlugin.computeSeasonCounts(resp);
       }
 
+      // director / actors: computed from the staff endpoint, fetched once and
+      // only when at least one of the two fields is mapped.
+      let staff: StaffEntry[] | null = null;
+      if (mapping["director"] || mapping["actors"]) {
+        staff = await this.fetchStaff(film.filmId);
+      }
+
       for (const [fieldId, propName] of Object.entries(mapping)) {
         if (!propName || propName.trim() === "") continue;
 
-        // Resolve the value: seasons fields come from the computed counts,
-        // everything else from the film-detail payload.
+        // Resolve the value: seasons/director/actors come from the computed
+        // sources above, everything else from the film-detail payload.
         let val: unknown;
         if (fieldId === "seasons" || fieldId === "releasedSeasons") {
           if (!seasonCounts) continue; // no seasons data (or film note)
@@ -1008,10 +1081,25 @@ export default class KinopoiskPlugin extends Plugin {
             fieldId === "seasons"
               ? seasonCounts.seasons
               : seasonCounts.releasedSeasons;
+        } else if (fieldId === "director" || fieldId === "actors") {
+          const names = (staff || [])
+            .filter(
+              (s) =>
+                s.professionKey === (fieldId === "director" ? "DIRECTOR" : "ACTOR")
+            )
+            .map((s) => s.nameRu || s.nameEn || "")
+            .filter((n) => n !== "");
+          val = fieldId === "director" ? names.join(", ") : names.slice(0, 5);
         } else {
           val = detail[fieldId];
         }
-        if (val === null || val === undefined || val === "") continue;
+        if (
+          val === null ||
+          val === undefined ||
+          val === "" ||
+          (Array.isArray(val) && val.length === 0)
+        )
+          continue;
 
         // Check existing property (note values, with the template base merged in)
         if (propName in mergedExisting) {
@@ -1030,8 +1118,11 @@ export default class KinopoiskPlugin extends Plugin {
           } else {
             console.warn(`Poster download failed for film ${film.filmId}`);
           }
+        } else if (fieldId === "actors") {
+          // Kept as a real array — serializeFrontmatter writes a YAML list.
+          updates[propName] = val;
         } else {
-          updates[propName] = String(val);
+          updates[propName] = stringifyValue(val);
         }
       }
 
