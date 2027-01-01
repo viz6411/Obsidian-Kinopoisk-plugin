@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0 — 2027-01-01
+
+### Added
+- `enrichFileByPath(path)` — headless enrichment of any note by vault path without opening it (Obsidian CLI / `eval` integration for agents)
+
+### Changed
+- README rewritten for the official Obsidian community store: store installation, API key requirements (free tier, 500 requests/day, key rotation), quick start, Automation & CLI section
+
 ## 0.10.0 — 2026-12-31
 
 ### Fixed
