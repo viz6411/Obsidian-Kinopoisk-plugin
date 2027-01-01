@@ -35,7 +35,9 @@ module.exports = {
   Setting: class {},
   PluginSettingTab: class {},
   parseYaml: (s) => yaml.load(s),
-  requestUrl: async () => {
+  requestUrl: async (opts) => {
+    // Test hook: scenarios that need to control requestUrl set __fakeRequestUrl.
+    if (globalThis.__fakeRequestUrl) return globalThis.__fakeRequestUrl(opts);
     const d = globalThis.__fakeDetail;
     if (!d) throw new Error("requestUrl called without fake detail");
     return { status: 200, json: d };

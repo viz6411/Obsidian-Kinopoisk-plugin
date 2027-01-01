@@ -1180,26 +1180,51 @@ export default class KinopoiskPlugin extends Plugin {
         }
       }
 
-      // Download the poster bytes (mirrors batch_enrich.ps1: plain GET, write bytes).
-      // NOTE: Obsidian's requestUrl response has no `ok` property — check `status`.
-      const response = await requestUrl({
-        url: url,
-        method: "GET",
-        throw: false,
-      });
+      // Download the poster bytes with retries: transient failures (network
+      // error/timeout, 5xx) are retried up to 3 attempts with a 1s/2s backoff;
+      // permanent failures (4xx, empty body) fail immediately.
+      const maxAttempts = 3;
+      let lastError = new Error("Failed to download poster");
+      let permanent = false;
 
-      if (response.status < 200 || response.status >= 300) {
-        throw new Error(`Failed to download poster: HTTP ${response.status}`);
-      }
+      for (let attempt = 1; attempt <= maxAttempts && !permanent; attempt++) {
+        try {
+          // NOTE: Obsidian's requestUrl response has no `ok` property — check `status`.
+          const response = await requestUrl({
+            url: url,
+            method: "GET",
+            throw: false,
+          });
 
-      // `arrayBuffer` on RequestUrlResponsePromise is a synchronous ArrayBuffer
-      // (not a Promise), so it must not be awaited.
-      const buffer: ArrayBuffer = response.arrayBuffer;
-      if (!buffer || buffer.byteLength === 0) {
-        throw new Error("Failed to download poster: empty response body");
+          if (response.status >= 500) {
+            // Transient server error -> retry with backoff.
+            lastError = new Error(`Failed to download poster: HTTP ${response.status}`);
+          } else if (response.status < 200 || response.status >= 300) {
+            // 4xx (and other non-2xx) -> permanent, no retry.
+            lastError = new Error(`Failed to download poster: HTTP ${response.status}`);
+            permanent = true;
+          } else {
+            // `arrayBuffer` on RequestUrlResponsePromise is a synchronous ArrayBuffer
+            // (not a Promise), so it must not be awaited.
+            const buffer: ArrayBuffer = response.arrayBuffer;
+            if (!buffer || buffer.byteLength === 0) {
+              lastError = new Error("Failed to download poster: empty response body");
+              permanent = true;
+            } else {
+              await this.app.vault.adapter.writeBinary(destPath, buffer);
+              return true;
+            }
+          }
+        } catch (e) {
+          // Network/timeout errors thrown by requestUrl -> transient, retry.
+          lastError = e instanceof Error ? e : new Error(String(e));
+        }
+
+        if (!permanent && attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+        }
       }
-      await this.app.vault.adapter.writeBinary(destPath, buffer);
-      return true;
+      throw lastError;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       console.warn("Poster download failed:", message);
