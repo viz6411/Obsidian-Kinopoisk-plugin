@@ -1346,17 +1346,9 @@ export default class KinopoiskPlugin extends Plugin {
     for (const target of targets) {
       const { file } = target;
       try {
+        // Batch processes EVERY matching note (task #89): an existing
+        // Kinopoisk link no longer skips enrichment.
         let type = target.type;
-        const content = await this.app.vault.read(file);
-        const { frontmatter } = parseNote(content);
-
-        // Already-enriched notes are skipped (for untyped notes the marker
-        // check runs after the type inference below).
-        if (type !== null && frontmatter[this.enrichedMarkerProperty(type)]) {
-          skipped++;
-          continue;
-        }
-
         const filmName = file.basename;
         const searchResult = (await this.searchFilms(filmName)) as SearchResult;
 
@@ -1378,10 +1370,6 @@ export default class KinopoiskPlugin extends Plugin {
             continue;
           }
           type = inferred;
-          if (frontmatter[this.enrichedMarkerProperty(type)]) {
-            skipped++;
-            continue;
-          }
         }
 
         const prefer = this.preferApiType(type);
