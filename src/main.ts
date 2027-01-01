@@ -199,6 +199,9 @@ function compareVersions(a: string, b: string): number {
 
 // --- Cache helpers ---
 
+// Cache records are stored wrapped as { ts: creation time (epoch ms), data }
+// so every record carries its creation time. Older cache files hold the bare
+// payload (no `ts`): they stay readable, their age is simply unknown.
 async function getCache(
   settings: KinopoiskPluginSettings,
   app: App,
@@ -208,7 +211,17 @@ async function getCache(
   try {
     if (await app.vault.adapter.exists(cachePath)) {
       const content = await app.vault.adapter.read(cachePath);
-      return JSON.parse(content);
+      const parsed = JSON.parse(content);
+      if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        typeof parsed.ts === "number" &&
+        "data" in parsed
+      ) {
+        return parsed.data;
+      }
+      return parsed; // legacy record: bare payload, age unknown
     }
   } catch {
     // cache miss is ok
@@ -232,7 +245,10 @@ async function setCache(
         // dir may already exist
       }
     }
-    await app.vault.adapter.write(cachePath, JSON.stringify(data, null, 2));
+    await app.vault.adapter.write(
+      cachePath,
+      JSON.stringify({ ts: Date.now(), data }, null, 2)
+    );
   } catch (e) {
     console.error("Cache write error:", e);
   }
