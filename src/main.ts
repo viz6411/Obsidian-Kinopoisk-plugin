@@ -226,6 +226,26 @@ function compareVersions(a: string, b: string): number {
 
 // --- Cache helpers ---
 
+// Raw cache record: the { ts, data } wrapper when present, the bare payload
+// for legacy files, null on miss/parse error. Callers that must inspect the
+// record age (T16 ts) rather than just the cached data use this directly.
+async function readCacheRecord(
+  settings: KinopoiskPluginSettings,
+  app: App,
+  key: string
+): Promise<unknown> {
+  try {
+    const cachePath = `${settings.cacheDir}/${key}.json`;
+    if (await app.vault.adapter.exists(cachePath)) {
+      const content = await app.vault.adapter.read(cachePath);
+      return JSON.parse(content);
+    }
+  } catch {
+    // cache miss is ok
+  }
+  return null;
+}
+
 // Cache records are stored wrapped as { ts: creation time (epoch ms), data }
 // so every record carries its creation time. Older cache files hold the bare
 // payload (no `ts`): they stay readable, their age is simply unknown.
@@ -234,26 +254,17 @@ async function getCache(
   app: App,
   key: string
 ): Promise<unknown> {
-  const cachePath = `${settings.cacheDir}/${key}.json`;
-  try {
-    if (await app.vault.adapter.exists(cachePath)) {
-      const content = await app.vault.adapter.read(cachePath);
-      const parsed = JSON.parse(content);
-      if (
-        parsed !== null &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed) &&
-        typeof parsed.ts === "number" &&
-        "data" in parsed
-      ) {
-        return parsed.data;
-      }
-      return parsed; // legacy record: bare payload, age unknown
-    }
-  } catch {
-    // cache miss is ok
+  const parsed = await readCacheRecord(settings, app, key);
+  if (
+    parsed !== null &&
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    typeof (parsed as { ts?: unknown }).ts === "number" &&
+    "data" in (parsed as object)
+  ) {
+    return (parsed as { data: unknown }).data;
   }
-  return null;
+  return parsed; // legacy record: bare payload, age unknown
 }
 
 async function setCache(
@@ -1361,6 +1372,146 @@ export default class KinopoiskPlugin extends Plugin {
 
     new Notice(
       `✅ Done: ${success} enriched, ${skipped} skipped, ${failed} failed.`
+    );
+  }
+
+  // --- Refresh ratings (cache-aware, rating property only) ---
+
+  /**
+   * Refresh ONLY the Kinopoisk rating property for every film/serial note.
+   *
+   * Cache-aware (T16): a `film-<id>` record whose ts is inside the freshness
+   * window is considered up to date — the note is skipped with zero API calls.
+   * Stale/missing records fall through to the details endpoint and refresh the
+   * cache record (new ts). Only the rating property is rewritten (respecting
+   * overwriteExisting / missingProperty); all other frontmatter fields and the
+   * body are kept untouched.
+   *
+   * @param ageDays freshness window in days (the T18 settings combine the
+   *   days/months/years selector into it: days + months * 30 + years * 365).
+   */
+  async refreshRatings(ageDays: number): Promise<void> {
+    const files = this.app.vault.getMarkdownFiles();
+    const targets: { file: TFile; type: NoteType }[] = [];
+    for (const file of files) {
+      try {
+        const { frontmatter } = parseNote(await this.app.vault.read(file));
+        const t = this.detectNoteType(frontmatter);
+        if (t) targets.push({ file, type: t });
+      } catch {
+        // skip unreadable files
+      }
+    }
+
+    if (targets.length === 0) {
+      new Notice("No film or serial notes found.");
+      return;
+    }
+
+    const ageMs = ageDays * 24 * 60 * 60 * 1000;
+    let refreshed = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (const { file, type } of targets) {
+      try {
+        const content = await this.app.vault.read(file);
+        const { frontmatter } = parseNote(content);
+
+        // The rating property comes from the note type's mapping; default
+        // kp_rating. Checks run before any API call: when the write would not
+        // happen anyway, there is no reason to spend quota on it.
+        const ratingProp =
+          (this.mappingForType(type)["ratingKinopoisk"] || "").trim() ||
+          "kp_rating";
+        if (ratingProp in frontmatter) {
+          if (!this.settings.overwriteExisting) {
+            skipped++;
+            continue;
+          }
+        } else if (this.settings.missingProperty === "ignore") {
+          skipped++;
+          continue;
+        }
+
+        // filmId: the mapped Kinopoisk URL property (webUrl mapping), else
+        // search by basename.
+        const linkProp = this.enrichedMarkerProperty(type);
+        const linkValue = frontmatter[linkProp];
+        let filmId: string | null = null;
+        if (linkValue !== null && linkValue !== undefined) {
+          const m = String(linkValue).match(/(\d+)/);
+          if (m) filmId = m[1];
+        }
+        if (!filmId) {
+          const films =
+            ((await this.searchFilms(file.basename)) as SearchResult).films ||
+            [];
+          const prefer = this.preferApiType(type);
+          const lower = file.basename.toLowerCase();
+          const bestFilm =
+            films.find(
+              (f) =>
+                (f.nameRu || "").toLowerCase() === lower && f.type === prefer
+            ) ||
+            films.find((f) => (f.nameRu || "").toLowerCase() === lower) ||
+            films[0];
+          if (!bestFilm) {
+            failed++;
+            continue;
+          }
+          filmId = bestFilm.filmId;
+        }
+
+        // Cache-aware gate (T16 ts): a record whose ts is inside the window
+        // is fresh — skip the note with zero API calls. Legacy records carry
+        // no ts, so their age is unknown and they count as stale.
+        const cacheKey = `film-${filmId}`;
+        const record = await readCacheRecord(this.settings, this.app, cacheKey);
+        let ts: number | null = null;
+        if (
+          record !== null &&
+          typeof record === "object" &&
+          !Array.isArray(record)
+        ) {
+          const cand = (record as { ts?: unknown }).ts;
+          if (typeof cand === "number") ts = cand;
+        }
+        if (ts !== null && Date.now() - ts < ageMs) {
+          skipped++;
+          continue;
+        }
+
+        // Stale/missing: fetch details and refresh the cache record (new ts).
+        const detail = (await kinopoiskRequest(
+          this.settings,
+          `/api/v2.2/films/${filmId}`
+        )) as FilmDetail;
+        await setCache(this.settings, this.app, cacheKey, detail);
+
+        const rating = detail.ratingKinopoisk;
+        if (rating === null || rating === undefined || rating === "") {
+          // Never wipe an existing rating with an empty value.
+          skipped++;
+          continue;
+        }
+
+        // Write the rating property only — rebuildNote keeps every other
+        // frontmatter value and the body as-is.
+        const newContent = rebuildNote(content, {
+          [ratingProp]: String(rating),
+        });
+        await this.app.vault.process(file, () => newContent);
+        refreshed++;
+      } catch (e) {
+        failed++;
+        const message = e instanceof Error ? e.message : String(e);
+        console.error(`Failed to refresh rating for "${file.path}":`, message);
+      }
+    }
+
+    new Notice(
+      `Rating refresh done: ${refreshed} updated, ${skipped} skipped, ${failed} failed.`
     );
   }
 
