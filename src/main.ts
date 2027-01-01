@@ -780,11 +780,14 @@ export default class KinopoiskPlugin extends Plugin {
    * The resolved type is reported via `onType`; `picked` is set only when the
    * type came from a modal pick (the caller then processes that film
    * directly), otherwise the usual best-film selection applies.
+   * Headless callers (task #88) pass `headless = true`: the modal is never
+   * opened and ambiguous results default to FILM (owner's CLI convention).
    */
   inferNoteType(
     films: FilmInfo[],
     filmName: string,
-    onType: (noteType: NoteType, picked?: FilmInfo) => void
+    onType: (noteType: NoteType, picked?: FilmInfo) => void,
+    headless = false
   ): void {
     if (films.length === 0) {
       new Notice(`No entries found for "${filmName}".`);
@@ -794,6 +797,13 @@ export default class KinopoiskPlugin extends Plugin {
     const types = new Set(films.map((f) => f.type));
     if (types.size === 1) {
       onType(films[0].type === "TV_SERIES" ? "serial" : "film");
+      return;
+    }
+
+    // Headless: no modal — ambiguous results default to FILM; the caller
+    // picks the first suitable result via its usual best-film selection.
+    if (headless) {
+      onType("film");
       return;
     }
 
@@ -949,31 +959,35 @@ export default class KinopoiskPlugin extends Plugin {
     try {
       const content = await this.app.vault.read(abstract);
       const { frontmatter } = parseNote(content);
-      const noteType = this.detectNoteType(frontmatter);
-
-      if (!noteType) {
-        new Notice(`Not a film or serial note: ${path}`);
-        return;
-      }
+      const explicitType = this.detectNoteType(frontmatter);
 
       const filmName = abstract.basename;
       const searchResult = (await this.searchFilms(filmName)) as SearchResult;
+      const films = searchResult.films || [];
 
-      if (!searchResult.films || searchResult.films.length === 0) {
+      if (films.length === 0) {
         new Notice(`No entries found for "${filmName}".`);
         return;
+      }
+
+      // Untyped note (headless, task #88): infer the type from the search
+      // results — never open a modal; ambiguous results default to FILM.
+      let noteType = explicitType;
+      if (noteType === null) {
+        this.inferNoteType(films, filmName, (t) => {
+          noteType = t;
+        }, true);
+        if (noteType === null) return; // defensive: headless always resolves
       }
 
       const prefer = this.preferApiType(noteType);
       const lower = filmName.toLowerCase();
       const bestFilm =
-        searchResult.films.find(
+        films.find(
           (f) => (f.nameRu || "").toLowerCase() === lower && f.type === prefer
         ) ||
-        searchResult.films.find(
-          (f) => (f.nameRu || "").toLowerCase() === lower
-        ) ||
-        searchResult.films[0];
+        films.find((f) => (f.nameRu || "").toLowerCase() === lower) ||
+        films[0];
 
       await this.processFilmSelection(bestFilm, abstract, filmName, noteType);
     } catch (e) {
@@ -1247,20 +1261,20 @@ export default class KinopoiskPlugin extends Plugin {
       return;
     }
 
-    const targets: { file: TFile; type: NoteType }[] = [];
+    // Untyped notes are targets for kind "all" too (task #88): their type is
+    // inferred headlessly from the search results in the processing loop.
+    const targets: { file: TFile; type: NoteType | null }[] = [];
     for (const file of files) {
       try {
         const content = await this.app.vault.read(file);
         const { frontmatter } = parseNote(content);
-        let t: NoteType | null = null;
         if (kind === "all") {
-          t = this.detectNoteType(frontmatter);
+          targets.push({ file, type: this.detectNoteType(frontmatter) });
         } else if (kind === "film") {
-          t = this.isFilmNote(frontmatter) ? "film" : null;
+          if (this.isFilmNote(frontmatter)) targets.push({ file, type: "film" });
         } else {
-          t = this.isSerialNote(frontmatter) ? "serial" : null;
+          if (this.isSerialNote(frontmatter)) targets.push({ file, type: "serial" });
         }
-        if (t) targets.push({ file, type: t });
       } catch {
         // skip unreadable files
       }
@@ -1281,12 +1295,16 @@ export default class KinopoiskPlugin extends Plugin {
     let skipped = 0;
     let failed = 0;
 
-    for (const { file, type } of targets) {
+    for (const target of targets) {
+      const { file } = target;
       try {
+        let type = target.type;
         const content = await this.app.vault.read(file);
         const { frontmatter } = parseNote(content);
 
-        if (frontmatter[this.enrichedMarkerProperty(type)]) {
+        // Already-enriched notes are skipped (for untyped notes the marker
+        // check runs after the type inference below).
+        if (type !== null && frontmatter[this.enrichedMarkerProperty(type)]) {
           skipped++;
           continue;
         }
@@ -1297,6 +1315,25 @@ export default class KinopoiskPlugin extends Plugin {
         if (!searchResult.films || searchResult.films.length === 0) {
           failed++;
           continue;
+        }
+
+        if (type === null) {
+          // Untyped note (kind "all", task #88): infer the type from the
+          // search results headlessly — never open a modal; ambiguous
+          // results default to FILM.
+          let inferred: NoteType | null = null;
+          this.inferNoteType(searchResult.films, filmName, (t) => {
+            inferred = t;
+          }, true);
+          if (inferred === null) {
+            failed++;
+            continue;
+          }
+          type = inferred;
+          if (frontmatter[this.enrichedMarkerProperty(type)]) {
+            skipped++;
+            continue;
+          }
         }
 
         const prefer = this.preferApiType(type);
