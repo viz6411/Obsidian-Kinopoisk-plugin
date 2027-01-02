@@ -1229,7 +1229,7 @@ export default class KinopoiskPlugin extends Plugin {
     file: TFile,
     filmName: string,
     noteType: NoteType
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       new Notice(
         `Processing: "${film.nameRu || film.nameEn || "Без названия"}" (${film.year}). Getting details...`
@@ -1393,10 +1393,15 @@ export default class KinopoiskPlugin extends Plugin {
       }
 
       new Notice(`✅ Updated "${filmName}" with Kinopoisk data.`);
+      return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       new Notice(`❌ ${message}`, 10000);
       console.error("Film selection processing error:", e);
+      // T22: report the internal failure to the caller (batch summary
+      // counts it as an error, not as enriched); the per-note ❌ Notice
+      // above stays unchanged.
+      return false;
     }
   }
 
@@ -1502,8 +1507,17 @@ export default class KinopoiskPlugin extends Plugin {
           ) ||
           searchResult.films[0];
 
-        await this.processFilmSelection(bestFilm, file, filmName, type);
-        success++;
+        // T22: processFilmSelection reports internal errors as `false`
+        // (its per-note ❌ Notice stays); only an explicit failure counts
+        // against the note, anything else as enriched.
+        const enriched = await this.processFilmSelection(
+          bestFilm,
+          file,
+          filmName,
+          type
+        );
+        if (enriched === false) failed++;
+        else success++;
 
         // Popout-window-safe timer.
         await new Promise((resolve) => window.setTimeout(resolve, 500));
