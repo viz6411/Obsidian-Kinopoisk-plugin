@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kinopoisk Enricher — весь вид настроек v0.13.0 (итерация 2)</title>
+<style>
+  :root {
+    --bg: #26282b; --bg-secondary: #1e2023; --text-normal: #dadbde; --text-muted: #94979b;
+    --border: #363a3f; --accent: #7c6ff0; --text-on-accent: #fff; --input-bg: #1a1c20;
+    --warning: #e07b39; --canvas: #17181a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--text-normal);
+    font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif;
+    background-image: radial-gradient(circle, #2c2e33 1px, transparent 1px);
+    background-size: 22px 22px; min-height: 100vh; }
+
+  /* ===== artboard: окно макета (мокап модальных настроек Obsidian) ===== */
+  .stage { display: flex; justify-content: center; padding: 36px 24px 80px; }
+  .window { width: min(640px, 94vw); background: var(--bg); border: 1px solid var(--border);
+    border-radius: 10px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.45); align-self: flex-start; }
+  .titlebar { display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 16px; background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
+  .titlebar .t { font-weight: 600; font-size: 13px; }
+  .titlebar .s { color: var(--text-muted); font-size: 12px; }
+  .window-content { padding: 6px 20px 24px; max-height: 76vh; overflow-y: auto; }
+
+  /* ===== Obsidian-ish setting rows ===== */
+  .grp { padding: 14px 0 10px; border-top: 1px solid var(--border); }
+  .grp:first-child { border-top: 0; }
+  .grp-h { font-weight: 600; font-size: 14px; margin-bottom: 2px; }
+  .grp-desc { color: var(--text-muted); font-size: 12.5px; max-width: 600px; margin-bottom: 6px; }
+  .srow { display: flex; gap: 16px; padding: 9px 0; align-items: flex-start; }
+  .srow + .srow { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+  .srow-main { flex: 1 1 auto; min-width: 0; }
+  .srow-name { font-size: 13.5px; }
+  .srow-desc { color: var(--text-muted); font-size: 12.5px; margin-top: 2px; }
+  .srow-ctl { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding-top: 1px; }
+  input[type="text"], input[type="number"], select {
+    background: var(--input-bg); border: 1px solid var(--border); color: var(--text-normal);
+    border-radius: 6px; padding: 5px 8px; font-size: 13px; font-family: inherit; }
+  input[type="text"] { width: 210px; }
+  input[type="number"] { width: 72px; }
+  input::placeholder { color: var(--text-muted); opacity: .8; }
+  .iconbtn { background: none; border: 0; color: var(--text-muted); cursor: pointer; font-size: 14px; padding: 4px; }
+  .addbtn { background: var(--bg-secondary); border: 1px solid var(--border); color: var(--text-normal);
+    border-radius: 6px; padding: 5px 12px; cursor: pointer; font-size: 13px; margin-top: 8px; }
+  .ctl-btn { background: var(--bg-secondary); border: 1px solid var(--border); color: var(--text-normal);
+    border-radius: 6px; padding: 5px 14px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+  .toggle { position: relative; width: 38px; height: 22px; border-radius: 999px; border: 0;
+    background: var(--border); cursor: pointer; transition: background .15s; }
+  .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+    border-radius: 50%; background: #cfcfd4; transition: transform .15s; }
+  .toggle.on { background: var(--accent); }
+  .toggle.on::after { transform: translateX(16px); background: #fff; }
+
+  /* ===== подзаголовки (существующий стиль createGroupHeading) ===== */
+  .subhead { font-size: 12px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--text-muted); margin: 14px 0 4px 0; }
+
+  /* ===== сегмент-контрол Films/Serials (итерация 1) ===== */
+  .vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; margin: 8px 0 6px; }
+  .seg label { padding: 5px 18px; font-size: 13px; cursor: pointer; user-select: none;
+    background: var(--bg-secondary); color: var(--text-normal); border-right: 1px solid var(--border); }
+  .seg label:last-of-type { border-right: 0; }
+  .seg label.on { background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  /* ===== мультиселектор Fields (итерация 2) ===== */
+  .summary { color: var(--text-muted); font-size: 12.5px; margin: 8px 0 4px; }
+  .ms-wrap { position: relative; margin: 6px 0 2px; }
+  .ms-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-width: 220px; background: var(--input-bg); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text-normal); font-size: 13px; font-family: inherit; padding: 6px 12px; cursor: pointer; }
+  .ms-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ms-btn .chev { color: var(--text-muted); font-size: 10px; }
+  .ms-panel { display: none; position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0;
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.4); max-height: 260px; overflow-y: auto; padding: 6px 0; }
+  .ms-wrap.open .ms-panel { display: block; }
+  .ms-cat { padding: 8px 12px 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--text-muted); }
+  .ms-row { display: flex; gap: 8px; align-items: center; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+  .ms-row:hover { background: color-mix(in srgb, var(--text-normal) 6%, transparent); }
+  .ms-row input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
+
+  /* ===== строки маппинга ===== */
+  .map-row { display: flex; align-items: center; gap: 12px; padding: 7px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); flex-wrap: wrap; }
+  .map-row .name { flex: 0 0 190px; font-size: 13.5px; }
+  .map-row input[type="text"] { flex: 1; width: auto; min-width: 160px; }
+  .warn { color: var(--warning); font-size: 12px; margin-top: 4px; flex-basis: 100%; }
+  .empty-text { color: var(--text-muted); padding: 8px 0; font-size: 13px; }
+  .reset-row { display: flex; align-items: center; gap: 12px; padding: 12px 0 8px; flex-wrap: wrap; }
+  .reset-row .srow-main { flex: 1 1 auto; }
+  .reset-row button { background: var(--accent); color: var(--text-on-accent); border: 0;
+    border-radius: 6px; padding: 5px 14px; cursor: pointer; font-size: 13px; }
+
+  /* ===== bulk actions (итерация 1) ===== */
+  .bulk-row { display: flex; gap: 12px; align-items: center; padding: 10px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); flex-wrap: wrap; }
+  .bulk-row:last-child { border-bottom: 0; }
+  .bulk-main { flex: 1 1 340px; min-width: 0; }
+  .bulk-title { font-weight: 500; margin-bottom: 2px; font-size: 13.5px; }
+  .bulk-desc { color: var(--text-muted); font-size: 12.5px; }
+  .bulk-row button { background: var(--bg-secondary); border: 1px solid var(--border);
+    color: var(--text-normal); border-radius: 6px; padding: 5px 14px; cursor: pointer; font-size: 13px; }
+  .bulk-row button:disabled { opacity: .55; cursor: default; }
+  .muted-msg { color: var(--text-muted); padding: 10px 0; font-size: 13px; }
+
+  /* ===== TWEAKS-ПАНЕЛЬ: вне окна макета, не часть дизайна ===== */
+  .tweaks { position: fixed; top: 16px; right: 16px; z-index: 100; width: 252px;
+    background: #131417; border: 1px dashed var(--accent); border-radius: 10px;
+    padding: 12px 12px 10px; font-size: 12px; color: var(--text-muted); }
+  .tweaks-head { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+  .tweaks-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px;
+    color: var(--accent); margin: 0; }
+  .tweaks-head .fold { background: none; border: 0; color: var(--text-muted); cursor: pointer; font-size: 12px; }
+  .tweaks .note { font-size: 11px; margin: 4px 0 10px; line-height: 1.35; }
+  .tweaks .tgroup { margin-bottom: 10px; }
+  .tweaks .tlabel { margin-bottom: 4px; color: var(--text-normal); font-weight: 600; font-size: 11px; }
+  .tweaks .tbtn { display: block; width: 100%; text-align: left; margin: 3px 0; padding: 5px 8px;
+    border-radius: 6px; border: 1px solid #2c2e33; background: #1b1c21; color: var(--text-muted);
+    cursor: pointer; font-size: 12px; font-family: inherit; }
+  .tweaks .tbtn.active { border-color: var(--accent); color: var(--text-normal);
+    background: color-mix(in srgb, var(--accent) 14%, #1b1c21); }
+  .tweaks.collapsed .tweaks-body { display: none; }
+  .meta-note { position: fixed; left: 16px; bottom: 12px; z-index: 100; color: #6a6d72;
+    font-size: 11px; max-width: 340px; line-height: 1.4; }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <div class="window" aria-label="Макет окна настроек (не продукт)">
+    <div class="titlebar">
+      <span class="t">Settings</span>
+      <span class="s">Kinopoisk Enricher</span>
+    </div>
+    <div class="window-content" id="settings"></div>
+  </div>
+</div>
+
+<aside class="tweaks" id="tweaks" aria-label="Прототип-контролы (не часть дизайна)">
+  <div class="tweaks-head" id="twHead">
+    <h2>Tweaks · prototype controls</h2>
+    <button class="fold" id="twFold" title="Свернуть/развернуть">▾</button>
+  </div>
+  <div class="note">Это панель прототипа, она <b>вне окна макета</b> и не является частью дизайна настроек.</div>
+  <div class="tweaks-body">
+    <div class="tgroup" data-group="bulk">
+      <div class="tlabel">Bulk actions — состояние</div>
+      <button class="tbtn" data-state="both">Both types configured</button>
+      <button class="tbtn" data-state="film">Film detection only</button>
+      <button class="tbtn" data-state="serial">Serial detection only</button>
+      <button class="tbtn" data-state="disabled">Detection not configured</button>
+      <button class="tbtn" data-state="running">Running (Enrich both)</button>
+    </div>
+    <div class="tgroup" data-group="picker">
+      <div class="tlabel">Field picker — состояние</div>
+      <button class="tbtn" data-state="pop">Populated (Films)</button>
+      <button class="tbtn" data-state="dup">Duplicate property</button>
+      <button class="tbtn" data-state="empty">Empty selection</button>
+      <button class="tbtn" data-state="serial">Serials (all fields)</button>
+    </div>
+  </div>
+</aside>
+
+<div class="meta-note">Прототип итерации 2 (#107/#108/#109, v0.13.0): весь вид настроек в новом порядке блоков.
+UI-копия — на английском, как в продукте. Контролы состояний — справа, вне окна макета.</div>
+
+<script>
+"use strict";
+/* ---------- helpers ---------- */
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function srow(name, desc, ctlBuilder) {
+  const row = el("div", "srow");
+  const main = el("div", "srow-main");
+  main.appendChild(el("div", "srow-name", name));
+  if (desc) main.appendChild(el("div", "srow-desc", desc));
+  row.appendChild(main);
+  if (ctlBuilder) {
+    const ctl = el("div", "srow-ctl");
+    ctlBuilder(ctl);
+    row.appendChild(ctl);
+  }
+  return row;
+}
+function toggleRow(name, desc, on) {
+  return srow(name, desc, (ctl) => {
+    const t = el("button", "toggle" + (on ? " on" : ""));
+    t.type = "button";
+    t.setAttribute("role", "switch");
+    t.setAttribute("aria-checked", on ? "true" : "false");
+    t.setAttribute("aria-label", name);
+    t.addEventListener("click", () => {
+      const now = !t.classList.contains("on");
+      t.classList.toggle("on", now);
+      t.setAttribute("aria-checked", now ? "true" : "false");
+    });
+    ctl.appendChild(t);
+  });
+}
+function groupEl(heading, desc) {
+  const g = el("div", "grp");
+  g.appendChild(el("div", "grp-h", heading));
+  if (desc) g.appendChild(el("div", "grp-desc", desc));
+  return g;
+}
+function subhead(parent, title) { parent.appendChild(el("div", "subhead", title)); }
+
+/* ---------- data (API_FIELDS, категории — как в src/main.ts) ---------- */
+const FIELD_GROUPS = [
+  { title: "Core", fields: [["webUrl","Kinopoisk URL"],["nameRu","Name (RU)"],["nameEn","Name (EN)"],["year","Year"],["type","Type"],["filmLength","Duration"]] },
+  { title: "Ratings", fields: [["ratingKinopoisk","Rating (Kinopoisk)"],["ratingVoteCount","Votes count"],["ratingImdb","Rating (IMDb)"],["ratingFilmCritics","Rating (Film critics)"],["ratingMpaa","Age rating (MPAA)"]] },
+  { title: "Text", fields: [["description","Description"],["shortDescription","Short description"],["slogan","Slogan"],["director","Director"]] },
+  { title: "Lists", fields: [["countries","Countries"],["genres","Genres"],["actors","Actors (top 5)"]] },
+  { title: "Media", fields: [["posterUrl","Poster"]] },
+];
+const SEASONS = [["seasons","Seasons (total, no pilot)"],["releasedSeasons","Released seasons"]];
+const LABEL = {};
+[...FIELD_GROUPS.flatMap(g => g.fields), ...SEASONS].forEach(([id, l]) => LABEL[id] = l);
+function groupsFor(active) {
+  return active === "serial" ? FIELD_GROUPS.concat([{ title: "Seasons (serials)", fields: SEASONS }]) : FIELD_GROUPS;
+}
+function totalFields(active) { return groupsFor(active).reduce((n, g) => n + g.fields.length, 0); }
+
+const DEFAULT_FILM = { selected: ["webUrl","ratingKinopoisk","year","description","posterUrl"],
+  mapping: { webUrl: "kinopoisk", ratingKinopoisk: "kp_rating", description: "description", posterUrl: "poster" } };
+const DEFAULT_SERIAL = { selected: ["webUrl","ratingKinopoisk","description","posterUrl","seasons","releasedSeasons"],
+  mapping: { webUrl: "kinopoisk", ratingKinopoisk: "kp_rating", description: "description", posterUrl: "poster", seasons: "seasons", releasedSeasons: "released_seasons" } };
+const PRESETS = {
+  pop:    { active: "film", film: DEFAULT_FILM, serial: DEFAULT_SERIAL },
+  dup:    { active: "film", film: { selected: ["webUrl","ratingKinopoisk","description","slogan","posterUrl"],
+                  mapping: { webUrl: "kinopoisk", ratingKinopoisk: "kp_rating", description: "description", slogan: "description", posterUrl: "poster" } },
+            serial: DEFAULT_SERIAL },
+  empty:  { active: "film", film: { selected: [], mapping: {} }, serial: DEFAULT_SERIAL },
+  serial: { active: "serial", film: DEFAULT_FILM, serial: DEFAULT_SERIAL },
+};
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+/* ---------- live state ---------- */
+const live = { bulk: "both", picker: "pop", active: "film",
+  film: clone(DEFAULT_FILM), serial: clone(DEFAULT_SERIAL), msOpen: false };
+function applyPickerPreset(id) {
+  const p = PRESETS[id];
+  live.picker = id; live.active = p.active;
+  live.film = clone(p.film); live.serial = clone(p.serial);
+  live.msOpen = false;
+}
+try {
+  const saved = JSON.parse(localStorage.getItem("kino-proto-v2") || "null");
+  if (saved) {
+    if (PRESETS[saved.picker]) { live.picker = saved.picker; applyPickerPreset(saved.picker); }
+    if (["both","film","serial","disabled","running"].includes(saved.bulk)) live.bulk = saved.bulk;
+  }
+} catch (e) { /* noop */ }
+function persist() {
+  try { localStorage.setItem("kino-proto-v2", JSON.stringify({ bulk: live.bulk, picker: live.picker })); } catch (e) {}
+}
+
+/* ---------- static blocks ---------- */
+function buildUpdates(g) {
+  g.appendChild(srow("Check for updates", "Query GitHub for the latest release of this plugin."));
+  g.appendChild(toggleRow("Check for updates on startup", "Automatically check GitHub for a newer release when the plugin loads.", true));
+}
+function buildTemplates(g) {
+  g.appendChild(srow("Film template", "Template note for film notes (markdown file in your vault).",
+    (c) => { const i = el("input"); i.type = "text"; i.placeholder = "None"; c.appendChild(i); }));
+  g.appendChild(srow("Serial template", "Template note for serial notes (markdown file in your vault).",
+    (c) => { const i = el("input"); i.type = "text"; i.placeholder = "None"; c.appendChild(i); }));
+}
+function buildApiKeys(g) {
+  [["Key 1", "api-key-0001"], ["Key 2", "api-key-0002"]].forEach(([name, val], idx) => {
+    g.appendChild(srow(name, val ? val.slice(0, 8) + "..." + val.slice(-4) : "Enter API key", (c) => {
+      const i = el("input"); i.type = "text"; i.placeholder = "api-key-" + (idx + 1); i.value = val; c.appendChild(i);
+      const b = el("button", "iconbtn", "🗑"); b.type = "button"; b.title = "Remove key"; c.appendChild(b);
+    }));
+  });
+  const add = el("button", "addbtn", "Add key"); add.type = "button"; g.appendChild(add);
+}
+function buildNoteDetection(g) {
+  /* Итерация 2 (T30): ОДНА подсказка после названия блока; поля — как сейчас. */
+  g.appendChild(el("div", "grp-desc",
+    "Notes that don't match the property and value below get their type detected automatically from the Kinopoisk search result — a value you set here always takes precedence."));
+  subhead(g, "Film note");
+  g.appendChild(srow("Property name", "Frontmatter property used to detect film notes (e.g. type).",
+    (c) => { const i = el("input"); i.type = "text"; i.placeholder = "type"; i.value = "type"; c.appendChild(i); }));
+  g.appendChild(srow("Expected value", "Value the property must equal for the note to count as a film (e.g. film).",
+    (c) => { const i = el("input"); i.type = "text"; i.placeholder = "film"; i.value = "film"; c.appendChild(i); }));
+  subhead(g, "Serial note");
+  g.appendChild(srow("Property name", "Frontmatter property used to detect serial notes (e.g. type).",
+    (c) => { const i = el("input"); i.type = "text"; i.placeholder = "type"; i.value = "type"; c.appendChild(i); }));
+  g.appendChild(srow("Expected value", "Value the property must equal for the note to count as a serial (e.g. serial).",
+    (c) => { const i = el("input"); i.type = "text"; i.placeholder = "serial"; i.value = "serial"; c.appendChild(i); }));
+}
+function buildRatingRefresh(g) {
+  g.appendChild(el("div", "grp-desc",
+    "Bulk-refresh the rating property of every film and serial note. The age selector defines the freshness window: days + months * 30 + years * 365; at least one value must be greater than 0."));
+  [["Age (days)", "Day component of the freshness window (0 to skip this component)."],
+   ["Age (months)", "Month component of the freshness window (0 to skip this component); 1 month counts as 30 days."],
+   ["Age (years)", "Year component of the freshness window (0 to skip this component); 1 year counts as 365 days."]]
+  .forEach(([name, desc]) => g.appendChild(srow(name, desc, (c) => {
+    const i = el("input"); i.type = "number"; i.min = "0"; i.step = "1"; i.value = "0"; c.appendChild(i);
+  })));
+  g.appendChild(srow("Refresh ratings", "Refresh the rating property of all film and serial notes whose cached record is older than the age above (or missing).", (c) => {
+    // Фикс по ревью владельца 02.01.2027: в блоке должна быть ВИДИМАЯ кнопка
+    // (исходное требование #6: кнопка «обновить рейтинг» + селектор возраста).
+    const b = el("button", "ctl-btn", "Update ratings"); b.type = "button"; c.appendChild(b);
+  }));
+}
+function buildBehavior(g) {
+  g.appendChild(toggleRow("Overwrite existing properties", "If a property is already filled in the note, overwrite it with API data.", true));
+  g.appendChild(srow("Missing property behavior", "If a property does not exist in the note frontmatter: add it and fill, or do nothing.", (c) => {
+    const sel = el("select");
+    ["Add and fill", "Do nothing"].forEach(o => { const op = el("option", null, o); op.value = o.toLowerCase().replace(" and ", ""); sel.appendChild(op); });
+    c.appendChild(sel);
+  }));
+  [["Poster directory (films)", "Directory for downloaded film posters (relative to vault root).", "Films_posters"],
+   ["Poster directory (serials)", "Directory for downloaded serial/TV-series posters (relative to vault root).", "TV_series_posters"],
+   ["Cache directory", "Directory for API cache (relative to vault root).", ".kinopoisk-cache"]].forEach(([name, desc, val]) =>
+    g.appendChild(srow(name, desc, (c) => { const i = el("input"); i.type = "text"; i.value = val; c.appendChild(i); })));
+}
+
+/* ---------- Data Mapping (итерация 2: мультиселектор + строки маппинга) ---------- */
+function buildMappingBlock(host) {
+  const g = groupEl("Data Mapping", "Choose which API fields to copy into your notes, separately for films and serials.");
+  host.appendChild(g);
+  const content = el("div");
+  g.appendChild(content);
+  renderMappingContent(content);
+  return content;
+}
+function renderMappingContent(content) {
+  content.innerHTML = "";
+  const data = live[live.active];
+  const groups = groupsFor(live.active);
+
+  // 1. Сегмент-контрол Films/Serials (итерация 1)
+  const fs = el("fieldset", "seg");
+  const lg = el("legend", "vh", "Note type"); fs.appendChild(lg);
+  for (const t of ["film", "serial"]) {
+    const lab = el("label");
+    const inp = el("input"); inp.type = "radio"; inp.name = "seg-proto"; inp.value = t;
+    inp.checked = live.active === t;
+    const span = el("span", null, t === "film" ? "Films" : "Serials");
+    lab.append(inp, span);
+    if (live.active === t) lab.classList.add("on");
+    inp.addEventListener("change", () => { live.active = t; live.msOpen = false; renderMappingContent(content); });
+    fs.appendChild(lab);
+  }
+  content.appendChild(fs);
+
+  // 2. Summary (существующий текст)
+  const k = data.selected.filter(id => (data.mapping[id] || "").trim() !== "").length;
+  content.appendChild(el("div", "summary",
+    k + " of " + data.selected.length + " fields mapped. Leave a field empty to skip it."));
+
+  // 3. Мультиселектор Fields (итерация 2)
+  subhead(content, "Fields");
+  const wrap = el("div", "ms-wrap" + (live.msOpen ? " open" : ""));
+  const btn = el("button", "ms-btn");
+  btn.type = "button";
+  btn.setAttribute("aria-expanded", live.msOpen ? "true" : "false");
+  btn.setAttribute("aria-controls", "ms-panel-proto");
+  const n = data.selected.length, m = totalFields(live.active);
+  btn.appendChild(el("span", null, n === 0 ? "No fields selected" : n + " of " + m + " selected"));
+  btn.appendChild(el("span", "chev", "▾"));
+  wrap.appendChild(btn);
+
+  const panel = el("div", "ms-panel");
+  panel.id = "ms-panel-proto";
+  for (const grp of groups) {
+    panel.appendChild(el("div", "ms-cat", grp.title));
+    for (const [id, label] of grp.fields) {
+      const row = el("label", "ms-row");
+      const cb = el("input"); cb.type = "checkbox";
+      cb.checked = data.selected.includes(id);
+      cb.setAttribute("aria-label", label);
+      cb.addEventListener("change", () => {
+        const i = data.selected.indexOf(id);
+        if (cb.checked && i === -1) data.selected.push(id);
+        if (!cb.checked && i !== -1) data.selected.splice(i, 1);
+        // mapping value при снятии НЕ стирается (инвариант T13)
+        live.msOpen = true; // панель остаётся открытой
+        renderMappingContent(content);
+      });
+      row.append(cb, el("span", null, label));
+      panel.appendChild(row);
+    }
+  }
+  wrap.appendChild(panel);
+  content.appendChild(wrap);
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    live.msOpen = !live.msOpen;
+    renderMappingContent(content);
+  });
+
+  // 4. Строки маппинга (выбранные позиции, порядок категорий)
+  subhead(content, "Mapping");
+  if (data.selected.length === 0) {
+    content.appendChild(el("div", "empty-text", "No fields selected. Tick fields above to map them."));
+  } else {
+    const owners = {};
+    for (const id of data.selected) {
+      const p = (data.mapping[id] || "").trim();
+      if (p) (owners[p] = owners[p] || []).push(id);
+    }
+    for (const grp of groups) {
+      for (const [id] of grp.fields) {
+        if (!data.selected.includes(id)) continue;
+        const row = el("div", "map-row");
+        row.appendChild(el("div", "name", LABEL[id]));
+        const inp = el("input"); inp.type = "text"; inp.placeholder = "off";
+        inp.value = data.mapping[id] || "";
+        inp.setAttribute("aria-label", LABEL[id] + " property");
+        inp.addEventListener("change", () => {
+          const v = inp.value.trim();
+          if (v === "") delete data.mapping[id]; else data.mapping[id] = v;
+          renderMappingContent(content);
+        });
+        row.appendChild(inp);
+        const prop = (data.mapping[id] || "").trim();
+        const other = prop && owners[prop] && owners[prop].length > 1
+          ? owners[prop].find(o => o !== id) : null;
+        if (other) {
+          const w = el("div", "warn",
+            "⚠ Property \"" + prop + "\" is already used by \"" + LABEL[other] + "\".");
+          row.appendChild(w);
+        }
+        content.appendChild(row);
+      }
+    }
+  }
+
+  // 5. Reset (без изменений)
+  const rr = el("div", "reset-row");
+  const main = el("div", "srow-main");
+  main.appendChild(el("div", "srow-name", "Reset to defaults"));
+  main.appendChild(el("div", "srow-desc", "Restore the default fields and mapping for this note type."));
+  rr.appendChild(main);
+  const rb = el("button", null, "Reset"); rb.type = "button";
+  rb.addEventListener("click", () => {
+    const d = live.active === "serial" ? DEFAULT_SERIAL : DEFAULT_FILM;
+    const cur = live[live.active];
+    cur.selected.length = 0; cur.selected.push(...d.selected);
+    for (const key of Object.keys(cur.mapping)) delete cur.mapping[key];
+    Object.assign(cur.mapping, d.mapping);
+    live.msOpen = false;
+    renderMappingContent(content);
+  });
+  rr.appendChild(rb);
+  content.appendChild(rr);
+}
+
+/* закрытие мультиселектора: клик вне / Esc */
+document.addEventListener("click", (e) => {
+  if (live.msOpen && !e.target.closest(".ms-wrap")) {
+    live.msOpen = false;
+    document.querySelectorAll(".ms-wrap.open").forEach(w => {
+      w.classList.remove("open");
+      w.querySelector(".ms-btn").setAttribute("aria-expanded", "false");
+    });
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && live.msOpen) {
+    live.msOpen = false;
+    const w = document.querySelector(".ms-wrap.open");
+    if (w) { w.classList.remove("open"); w.querySelector(".ms-btn").setAttribute("aria-expanded", "false"); }
+  }
+});
+
+/* ---------- Bulk actions (итерация 1: раскладка; позиция — после Rating refresh) ---------- */
+const BULK = [
+  { kind: "film", title: "Film notes",
+    desc: 'Search Kinopoisk and enrich every note where "type" == "film" (skips notes that are not films).',
+    btn: "Enrich films" },
+  { kind: "serial", title: "Serial notes",
+    desc: 'Search Kinopoisk and enrich every note where "type" == "serial" (skips notes that are not serials).',
+    btn: "Enrich serials" },
+  { kind: "all", title: "Film and serial notes",
+    desc: "Enrich every detected film and serial note in one pass (skips notes that are neither film nor serial).",
+    btn: "Enrich both" },
+];
+function buildBulkBlock(host) {
+  const g = groupEl("Bulk actions", "Bulk actions for your film and serial notes.");
+  host.appendChild(g);
+  const content = el("div");
+  g.appendChild(content);
+  renderBulk(content);
+  return content;
+}
+function renderBulk(content) {
+  content.innerHTML = "";
+  const state = live.bulk;
+  if (state === "disabled") {
+    content.appendChild(el("div", "muted-msg",
+      "Actions are disabled until note detection is configured (property names must not be empty)."));
+    return;
+  }
+  const film = state === "both" || state === "film" || state === "running";
+  const serial = state === "both" || state === "serial" || state === "running";
+  for (const b of BULK) {
+    if ((b.kind === "film" && !film) || (b.kind === "serial" && !serial)) continue;
+    const row = el("div", "bulk-row");
+    row.setAttribute("role", "group");
+    const main = el("div", "bulk-main");
+    const title = el("div", "bulk-title", b.title); title.id = "bulk-title-" + b.kind;
+    const desc = el("div", "bulk-desc", b.desc); desc.id = "bulk-desc-" + b.kind;
+    main.append(title, desc);
+    const btn = el("button", null, b.btn); btn.type = "button";
+    btn.setAttribute("aria-labelledby", title.id);
+    btn.setAttribute("aria-describedby", desc.id);
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      btn.disabled = true; const old = btn.textContent; btn.textContent = "Enriching…";
+      setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 1600);
+    });
+    row.append(main, btn);
+    content.appendChild(row);
+  }
+  if (state === "running") {
+    const btns = content.querySelectorAll("button");
+    btns[btns.length - 1].disabled = true;
+    btns[btns.length - 1].textContent = "Enriching…";
+  }
+}
+
+/* ---------- assembly: НОВЫЙ ПОРЯДОК БЛОКОВ (фидбек итерации 2, п.3) ---------- */
+const root = document.getElementById("settings");
+let g;
+g = groupEl("Updates"); buildUpdates(g); root.appendChild(g);
+g = groupEl("Note templates", "Markdown file used as the note template when enriching. Leave empty to keep current behavior.");
+buildTemplates(g); root.appendChild(g);
+g = groupEl("Kinopoisk API Keys"); buildApiKeys(g); root.appendChild(g);
+g = groupEl("Note detection"); buildNoteDetection(g); root.appendChild(g);
+const mappingContent = buildMappingBlock(root);
+g = groupEl("Rating refresh"); buildRatingRefresh(g); root.appendChild(g);
+const bulkContent = buildBulkBlock(root);
+g = groupEl("Behavior"); buildBehavior(g); root.appendChild(g);
+
+/* ---------- tweaks panel ---------- */
+const tw = document.getElementById("tweaks");
+function syncTweaks() {
+  document.querySelectorAll(".tweaks .tgroup").forEach(grp => {
+    const key = grp.dataset.group; // bulk | picker
+    grp.querySelectorAll(".tbtn").forEach(b =>
+      b.classList.toggle("active", b.dataset.state === live[key]));
+  });
+}
+document.querySelectorAll(".tweaks .tbtn").forEach(b => {
+  b.addEventListener("click", () => {
+    const grp = b.closest(".tgroup").dataset.group;
+    if (grp === "bulk") { live.bulk = b.dataset.state; renderBulk(bulkContent); }
+    if (grp === "picker") { applyPickerPreset(b.dataset.state); renderMappingContent(mappingContent); }
+    persist(); syncTweaks();
+  });
+});
+document.getElementById("twHead").addEventListener("click", () => {
+  tw.classList.toggle("collapsed");
+  document.getElementById("twFold").textContent = tw.classList.contains("collapsed") ? "▸" : "▾";
+});
+syncTweaks();
+</script>
+</body>
+</html>

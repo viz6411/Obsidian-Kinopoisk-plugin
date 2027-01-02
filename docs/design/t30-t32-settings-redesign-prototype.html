@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T30–T32 prototype — settings blocks redesign (v0.13.0)</title>
+<style>
+  :root {
+    --bg: #ffffff; --bg-secondary: #f2f3f5; --text-normal: #2e3338; --text-muted: #737679;
+    --border: #c8c8c840; --accent: #7c6ff0; --text-on-accent: #fff; --input-bg: #fff;
+    --warning: #e07b39;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #26282b; --bg-secondary: #1e2023; --text-normal: #dadbde; --text-muted: #94979b;
+      --border: #363a3f; --accent: #7c6ff0; --input-bg: #1a1c20; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text-normal);
+    font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; padding: 24px; }
+  .proto-note { color: var(--text-muted); font-size: 12px; margin-bottom: 20px; max-width: 760px; }
+  .proto-section { margin-bottom: 32px; }
+  .proto-section-label { font-size: 12px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--text-muted); margin-bottom: 8px; }
+  .state-switch { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .state-switch button { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-secondary); color: var(--text-normal); cursor: pointer; font-size: 13px; }
+  .state-switch button.active { background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+  .panel { display: none; max-width: 760px; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 16px; }
+  .panel.active { display: block; }
+
+  /* --- Obsidian-ish setting group --- */
+  .set-group { padding: 10px 0; }
+  .set-group + .set-group { border-top: 1px solid var(--border); }
+  .set-group-heading { font-weight: 600; margin-bottom: 2px; }
+  .set-group-desc { color: var(--text-muted); font-size: 12.5px; max-width: 640px; }
+
+  /* --- T31 bulk actions --- */
+  .bulk-row { display: flex; gap: 12px; align-items: center; padding: 10px 0;
+    border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .bulk-row:last-child { border-bottom: 0; }
+  .bulk-main { flex: 1 1 340px; min-width: 0; }
+  .bulk-title { font-weight: 500; margin-bottom: 2px; }
+  .bulk-desc { color: var(--text-muted); font-size: 12.5px; }
+  .bulk-row button { background: var(--bg-secondary); border: 1px solid var(--border);
+    color: var(--text-normal); border-radius: 6px; padding: 5px 14px; cursor: pointer; font-size: 13px; }
+  .bulk-row button:disabled { opacity: .55; cursor: default; }
+  .muted-msg { color: var(--text-muted); padding: 10px 0; }
+
+  /* --- T32 segment control (radio group) --- */
+  .vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; margin: 10px 0 6px; }
+  .seg label { padding: 5px 18px; font-size: 13px; cursor: pointer; user-select: none;
+    background: var(--bg-secondary); color: var(--text-normal); border-right: 1px solid var(--border); }
+  .seg label:last-of-type { border-right: 0; }
+  .seg label.on { background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  /* --- T32 chips --- */
+  .summary { color: var(--text-muted); font-size: 12.5px; margin: 8px 0 4px; }
+  fieldset.cat { border: 0; padding: 0; margin: 10px 0 2px; }
+  fieldset.cat legend { font-size: 12px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--text-muted); padding: 0; margin-bottom: 5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 12px;
+    border: 1px solid var(--border); border-radius: 999px; background: var(--bg-secondary);
+    font-size: 13px; cursor: pointer; user-select: none; color: var(--text-normal); }
+  .chip input { position: absolute; opacity: 0; pointer-events: none; }
+  .chip .tick { display: none; }
+  .chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg-secondary)); }
+  .chip.on .tick { display: inline; color: var(--accent); font-weight: 700; }
+  .chip:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  /* --- T32 mapping rows --- */
+  .group-title { font-size: 12px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--text-muted); margin: 14px 0 4px; }
+  .map-row { display: flex; align-items: center; gap: 12px; padding: 7px 0;
+    border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .map-row:last-of-type { border-bottom: 0; }
+  .map-row .name { flex: 0 0 190px; }
+  .map-row input[type="text"] { flex: 1; min-width: 160px; background: var(--input-bg);
+    color: var(--text-normal); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+  .warn { color: var(--warning); font-size: 12px; margin-top: 4px; flex-basis: 100%; }
+  .empty-text { color: var(--text-muted); padding: 8px 0; }
+  .reset-row { display: flex; align-items: center; gap: 12px; padding: 12px 0 8px; flex-wrap: wrap; }
+  .reset-row button { background: var(--accent); color: var(--text-on-accent); border: 0;
+    border-radius: 6px; padding: 5px 14px; cursor: pointer; }
+  .desc { color: var(--text-muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="proto-note">
+  Прототип T30–T32 (#107/#108/#109, v0.13.0): три блока настроек плагина. Переключатели состояний — под каждым блоком;
+  в T31 и T32 контролы интерактивны (клики работают как в проде). UI-копия — на английском, как в продукте.
+</div>
+
+<!-- ============ T30: auto-type hint ============ -->
+<div class="proto-section">
+  <div class="proto-section-label">T30 · Film / Serial note detection — новые desc групп (единая подсказка об авто-типе)</div>
+  <div class="panel active" id="t30" style="display:block">
+    <div class="set-group">
+      <div class="set-group-heading">Film note detection</div>
+      <div class="set-group-desc">A note is treated as a film note if it has the property below and its value equals the expected value (case-insensitive). Notes that don't match get their type detected automatically from the Kinopoisk search result — a value you set here always takes precedence.</div>
+    </div>
+    <div class="set-group">
+      <div class="set-group-heading">Serial note detection</div>
+      <div class="set-group-desc">A note is treated as a serial note if it has the property below and its value equals the expected value (case-insensitive). Notes that don't match get their type detected automatically from the Kinopoisk search result — a value you set here always takes precedence.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ T31: bulk actions ============ -->
+<div class="proto-section">
+  <div class="proto-section-label">T31 · Bulk actions — раскладка блока (три строки: название + читаемое описание + своя кнопка)</div>
+  <div class="state-switch" data-group="t31">
+    <button class="active" data-state="t31-all">Both types configured</button>
+    <button data-state="t31-film">Film detection only</button>
+    <button data-state="t31-disabled">Detection not configured</button>
+    <button data-state="t31-running">Running (click any button to see)</button>
+  </div>
+  <div class="panel active" id="t31-all"></div>
+  <div class="panel" id="t31-film"></div>
+  <div class="panel" id="t31-disabled">
+    <div class="muted-msg">Actions are disabled until note detection is configured (property names must not be empty).</div>
+  </div>
+  <div class="panel" id="t31-running"></div>
+</div>
+
+<!-- ============ T32: field picker ============ -->
+<div class="proto-section">
+  <div class="proto-section-label">T32 · Data Mapping — сегмент-контрол Films/Serials + чипы категорий; выбранные поля появляются внизу как строки маппинга</div>
+  <div class="state-switch" data-group="t32">
+    <button class="active" data-state="t32-pop">Populated (Films)</button>
+    <button data-state="t32-dup">Duplicate property</button>
+    <button data-state="t32-empty">Empty selection</button>
+    <button data-state="t32-serial">Serials (all fields)</button>
+  </div>
+  <div class="panel active" id="t32-pop"></div>
+  <div class="panel" id="t32-dup"></div>
+  <div class="panel" id="t32-empty"></div>
+  <div class="panel" id="t32-serial"></div>
+</div>
+
+<script>
+"use strict";
+/* ---------- generic state switch ---------- */
+document.querySelectorAll(".state-switch").forEach(sw => {
+  sw.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    sw.querySelectorAll("button").forEach(x => x.classList.remove("active"));
+    b.classList.add("active");
+    const root = sw.closest(".proto-section");
+    root.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+    root.querySelector("#" + b.dataset.state).classList.add("active");
+  });
+});
+
+/* ---------- T31 bulk actions ---------- */
+const BULK = [
+  { kind: "film", title: "Film notes",
+    desc: 'Search Kinopoisk and enrich every note where "type" == "film" (skips notes that are not films).',
+    btn: "Enrich films" },
+  { kind: "serial", title: "Serial notes",
+    desc: 'Search Kinopoisk and enrich every note where "type" == "serial" (skips notes that are not serials).',
+    btn: "Enrich serials" },
+  { kind: "all", title: "Film and serial notes",
+    desc: "Enrich every detected film and serial note in one pass (skips notes that are neither film nor serial).",
+    btn: "Enrich both" },
+];
+function renderBulk(el, opts) {
+  el.innerHTML = "";
+  for (const b of BULK) {
+    if ((b.kind === "film" && !opts.film) || (b.kind === "serial" && !opts.serial)) continue;
+    const row = document.createElement("div");
+    row.className = "bulk-row";
+    row.setAttribute("role", "group");
+    const main = document.createElement("div");
+    main.className = "bulk-main";
+    const title = document.createElement("div");
+    title.className = "bulk-title"; title.id = "bulk-title-" + b.kind; title.textContent = b.title;
+    const desc = document.createElement("div");
+    desc.className = "bulk-desc"; desc.id = "bulk-desc-" + b.kind; desc.textContent = b.desc;
+    main.append(title, desc);
+    const btn = document.createElement("button");
+    btn.textContent = b.btn;
+    btn.setAttribute("aria-labelledby", title.id);
+    btn.setAttribute("aria-describedby", desc.id);
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      btn.disabled = true; const old = btn.textContent; btn.textContent = "Enriching…";
+      setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 1600);
+    });
+    row.append(main, btn);
+    el.appendChild(row);
+  }
+}
+renderBulk(document.getElementById("t31-all"), { film: true, serial: true });
+renderBulk(document.getElementById("t31-film"), { film: true, serial: false });
+renderBulk(document.getElementById("t31-running"), { film: true, serial: true });
+// Pre-set the "all" button to running state in the Running scenario.
+(function () {
+  const el = document.getElementById("t31-running");
+  const btns = el.querySelectorAll("button");
+  btns[2].disabled = true; btns[2].textContent = "Enriching…";
+})();
+
+/* ---------- T32 data ---------- */
+const FIELD_GROUPS = [
+  { title: "Core", fields: [["webUrl","Kinopoisk URL"],["nameRu","Name (RU)"],["nameEn","Name (EN)"],["year","Year"],["type","Type"],["filmLength","Duration"]] },
+  { title: "Ratings", fields: [["ratingKinopoisk","Rating (Kinopoisk)"],["ratingVoteCount","Votes count"],["ratingImdb","Rating (IMDb)"],["ratingFilmCritics","Rating (Film critics)"],["ratingMpaa","Age rating (MPAA)"]] },
+  { title: "Text", fields: [["description","Description"],["shortDescription","Short description"],["slogan","Slogan"],["director","Director"]] },
+  { title: "Lists", fields: [["countries","Countries"],["genres","Genres"],["actors","Actors (top 5)"]] },
+  { title: "Media", fields: [["posterUrl","Poster"]] },
+];
+const SEASONS = [["seasons","Seasons (total, no pilot)"],["releasedSeasons","Released seasons"]];
+const LABEL = {};
+[...FIELD_GROUPS.flatMap(g => g.fields), ...SEASONS].forEach(([id, l]) => LABEL[id] = l);
+
+const DEFAULT_FILM = { selected: ["webUrl","ratingKinopoisk","year","description","posterUrl"],
+  mapping: { webUrl: "kinopoisk", ratingKinopoisk: "kp_rating", description: "description", posterUrl: "poster" } };
+const DEFAULT_SERIAL = { selected: ["webUrl","ratingKinopoisk","description","posterUrl","seasons","releasedSeasons"],
+  mapping: { webUrl: "kinopoisk", ratingKinopoisk: "kp_rating", description: "description", posterUrl: "poster", seasons: "seasons", releasedSeasons: "released_seasons" } };
+
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+const PRESETS = {
+  "t32-pop":    { active: "film", film: clone(DEFAULT_FILM), serial: clone(DEFAULT_SERIAL) },
+  "t32-dup":    { active: "film", film: { selected: ["webUrl","ratingKinopoisk","description","slogan","posterUrl"],
+                  mapping: { webUrl: "kinopoisk", ratingKinopoisk: "kp_rating", description: "description", slogan: "description", posterUrl: "poster" } },
+                  serial: clone(DEFAULT_SERIAL) },
+  "t32-empty":  { active: "film", film: { selected: [], mapping: {} }, serial: clone(DEFAULT_SERIAL) },
+  "t32-serial": { active: "serial", film: clone(DEFAULT_FILM), serial: clone(DEFAULT_SERIAL) },
+};
+const live = {}; // per-panel live state
+
+function groupsFor(active) {
+  return active === "serial" ? FIELD_GROUPS.concat([{ title: "Seasons (serials)", fields: SEASONS }]) : FIELD_GROUPS;
+}
+
+function renderMapping(panelId) {
+  const st = live[panelId];
+  const el = document.getElementById(panelId);
+  const data = st[st.active];
+  const groups = groupsFor(st.active);
+  el.innerHTML = "";
+
+  // Segment control
+  const fs = document.createElement("fieldset");
+  fs.className = "seg";
+  fs.innerHTML = '<legend class="vh">Note type</legend>';
+  for (const t of ["film", "serial"]) {
+    const lab = document.createElement("label");
+    const inp = document.createElement("input");
+    inp.type = "radio"; inp.name = "seg-" + panelId; inp.value = t;
+    inp.checked = st.active === t;
+    const span = document.createElement("span");
+    span.textContent = t === "film" ? "Films" : "Serials";
+    lab.append(inp, span);
+    if (st.active === t) lab.classList.add("on");
+    inp.addEventListener("change", () => { st.active = t; renderMapping(panelId); });
+    fs.appendChild(lab);
+  }
+  el.appendChild(fs);
+
+  // Summary
+  const k = data.selected.filter(id => (data.mapping[id] || "").trim() !== "").length;
+  const sum = document.createElement("div");
+  sum.className = "summary";
+  sum.textContent = `${k} of ${data.selected.length} fields mapped. Leave a field empty to skip it.`;
+  el.appendChild(sum);
+
+  // Chips picker
+  const gt = document.createElement("div");
+  gt.className = "group-title"; gt.textContent = "Fields";
+  el.appendChild(gt);
+  for (const g of groups) {
+    const cat = document.createElement("fieldset");
+    cat.className = "cat";
+    const lg = document.createElement("legend");
+    lg.textContent = g.title;
+    cat.appendChild(lg);
+    const wrap = document.createElement("div");
+    wrap.className = "chips";
+    for (const [id, label] of g.fields) {
+      const chip = document.createElement("label");
+      chip.className = "chip";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = data.selected.includes(id);
+      if (cb.checked) chip.classList.add("on");
+      const tick = document.createElement("span");
+      tick.className = "tick"; tick.textContent = "✓"; tick.setAttribute("aria-hidden", "true");
+      const txt = document.createElement("span");
+      txt.textContent = label;
+      chip.append(cb, tick, txt);
+      cb.addEventListener("change", () => {
+        const i = data.selected.indexOf(id);
+        if (cb.checked && i === -1) data.selected.push(id);
+        if (!cb.checked && i !== -1) data.selected.splice(i, 1);
+        chip.classList.toggle("on", cb.checked);
+        renderMapping(panelId); // mapping rows below reflect selection; mapping values kept
+      });
+      wrap.appendChild(chip);
+    }
+    cat.appendChild(wrap);
+    el.appendChild(cat);
+  }
+
+  // Mapping rows (selected fields only, group order)
+  const mt = document.createElement("div");
+  mt.className = "group-title"; mt.textContent = "Mapping";
+  el.appendChild(mt);
+  if (data.selected.length === 0) {
+    const em = document.createElement("div");
+    em.className = "empty-text";
+    em.textContent = "No fields selected. Tick fields above to map them.";
+    el.appendChild(em);
+  } else {
+    const owners = {};
+    for (const id of data.selected) {
+      const p = (data.mapping[id] || "").trim();
+      if (p) (owners[p] = owners[p] || []).push(id);
+    }
+    for (const g of groups) {
+      for (const [id] of g.fields) {
+        if (!data.selected.includes(id)) continue;
+        const row = document.createElement("div");
+        row.className = "map-row";
+        const name = document.createElement("div");
+        name.className = "name"; name.textContent = LABEL[id];
+        const inp = document.createElement("input");
+        inp.type = "text"; inp.placeholder = "off";
+        inp.value = data.mapping[id] || "";
+        inp.setAttribute("aria-label", LABEL[id] + " property");
+        inp.addEventListener("change", () => {
+          const v = inp.value.trim();
+          if (v === "") delete data.mapping[id]; else data.mapping[id] = v;
+          renderMapping(panelId);
+        });
+        row.append(name, inp);
+        const p = (data.mapping[id] || "").trim();
+        if (p && owners[p] && owners[p].length > 1) {
+          const other = owners[p].find(o => o !== id) ?? id;
+          const warn = document.createElement("div");
+          warn.className = "warn";
+          warn.id = "warn-" + panelId + "-" + id;
+          warn.textContent = `⚠ Property "${p}" is already used by "${LABEL[other]}".`;
+          inp.setAttribute("aria-describedby", warn.id);
+          row.appendChild(warn);
+        }
+        el.appendChild(row);
+      }
+    }
+  }
+
+  // Reset
+  const reset = document.createElement("div");
+  reset.className = "reset-row";
+  reset.innerHTML = `<div><div>Reset to defaults</div><div class="desc">Restore the default fields and mapping for this note type.</div></div>`;
+  const rbtn = document.createElement("button");
+  rbtn.textContent = "Reset";
+  rbtn.addEventListener("click", () => {
+    st[st.active] = clone(st.active === "serial" ? DEFAULT_SERIAL : DEFAULT_FILM);
+    renderMapping(panelId);
+  });
+  reset.appendChild(rbtn);
+  el.appendChild(reset);
+}
+
+for (const pid of Object.keys(PRESETS)) {
+  live[pid] = clone(PRESETS[pid]);
+  renderMapping(pid);
+}
+</script>
+</body>
+</html>
