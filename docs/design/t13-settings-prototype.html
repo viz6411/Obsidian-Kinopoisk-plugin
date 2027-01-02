@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T13 prototype — Data Mapping picker + mapping</title>
+<style>
+  :root {
+    --bg: #ffffff; --bg-secondary: #f2f3f5; --text-normal: #2e3338; --text-muted: #737679;
+    --border: #c8c8c840; --accent: #7c6ff0; --text-on-accent: #fff; --input-bg: #fff;
+    --warning: #e07b39;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #26282b; --bg-secondary: #1e2023; --text-normal: #dadbde; --text-muted: #94979b;
+      --border: #363a3f; --accent: #7c6ff0; --input-bg: #1a1c20; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text-normal);
+    font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; padding: 24px; }
+  .proto-note { color: var(--text-muted); font-size: 12px; margin-bottom: 16px; }
+  .state-switch { display: flex; gap: 8px; margin-bottom: 20px; }
+  .state-switch button { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-secondary); color: var(--text-normal); cursor: pointer; font-size: 13px; }
+  .state-switch button.active { background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+  .panel { display: none; max-width: 720px; border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+  .panel.active { display: block; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+  .tabs button { padding: 4px 14px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-secondary); color: var(--text-normal); cursor: pointer; font-size: 13px; }
+  .tabs button.active { background: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+  .summary { color: var(--text-muted); margin-bottom: 12px; }
+  .group-title { font-size: 12px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--text-muted); margin: 14px 0 4px 2px; }
+  .picker-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; }
+  @container (max-width: 560px) { .picker-grid { grid-template-columns: 1fr; } }
+  .picker-row { display: flex; align-items: center; gap: 8px; padding: 3px 2px; }
+  .picker-row input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; }
+  .picker-row label { cursor: pointer; }
+  .picker-hint { color: var(--text-muted); font-size: 12px; }
+  .group-span { grid-column: 1 / -1; }
+  .map-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .map-row .name { flex: 0 0 200px; }
+  .map-row input[type="text"] { flex: 1; background: var(--input-bg); color: var(--text-normal);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+  .warn { color: var(--warning); font-size: 12px; margin-top: 4px; display: flex; gap: 4px; align-items: center; }
+  .empty-text { color: var(--text-muted); padding: 10px 0; }
+  .reset-row { display: flex; align-items: center; gap: 12px; padding-top: 12px; }
+  .reset-row button { background: var(--accent); color: var(--text-on-accent); border: 0;
+    border-radius: 6px; padding: 5px 14px; cursor: pointer; }
+  .desc { color: var(--text-muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="proto-note">Прототип T13 (#85): секция Data Mapping. Три состояния ниже; вкладки Films/Serials — как в проде.</div>
+
+<div class="state-switch">
+  <button class="active" data-state="populated">Populated (Films, дубль property)</button>
+  <button data-state="empty">Empty (нет выбранных полей)</button>
+  <button data-state="all">Serials (все поля выбраны)</button>
+</div>
+
+<!-- STATE 1: populated, Films, duplicate warning -->
+<div class="panel active" id="populated">
+  <div class="tabs"><button class="active" aria-pressed="true">Films</button><button aria-pressed="false">Serials</button></div>
+  <div class="summary">4 of 5 fields mapped. Leave a field empty to skip it.</div>
+
+  <div class="group-title">Fields</div>
+  <div class="picker-grid">
+    <div class="group-span picker-hint">Core</div>
+    <div class="picker-row"><input type="checkbox" id="p1" checked><label for="p1">Kinopoisk URL</label><span class="picker-hint">→ kinopoisk</span></div>
+    <div class="picker-row"><input type="checkbox" id="p2"><label for="p2">Name (RU)</label><span class="picker-hint">→ off</span></div>
+    <div class="picker-row"><input type="checkbox" id="p3"><label for="p3">Name (EN)</label><span class="picker-hint">→ off</span></div>
+    <div class="picker-row"><input type="checkbox" id="p4"><label for="p4">Year</label><span class="picker-hint">→ off</span></div>
+    <div class="picker-row"><input type="checkbox" id="p5"><label for="p5">Release year</label><span class="picker-hint">→ off</span></div>
+    <div class="group-span picker-hint">Ratings</div>
+    <div class="picker-row"><input type="checkbox" id="p6" checked><label for="p6">Rating (Kinopoisk)</label><span class="picker-hint">→ kp_rating</span></div>
+    <div class="picker-row"><input type="checkbox" id="p7"><label for="p7">Votes count</label><span class="picker-hint">→ off</span></div>
+    <div class="picker-row"><input type="checkbox" id="p8"><label for="p8">Rating (IMDb)</label><span class="picker-hint">→ off</span></div>
+    <div class="group-span picker-hint">Text</div>
+    <div class="picker-row"><input type="checkbox" id="p9" checked><label for="p9">Description</label><span class="picker-hint">→ description</span></div>
+    <div class="picker-row"><input type="checkbox" id="p10" checked><label for="p10">Slogan</label><span class="picker-hint">→ description</span></div>
+    <div class="group-span picker-hint">Media</div>
+    <div class="picker-row"><input type="checkbox" id="p11" checked><label for="p11">Poster</label><span class="picker-hint">→ poster</span></div>
+  </div>
+
+  <div class="group-title">Mapping</div>
+  <div class="map-row"><div class="name">Kinopoisk URL</div><input type="text" value="kinopoisk" aria-describedby="w1"></div>
+  <div class="map-row"><div class="name">Rating (Kinopoisk)</div><input type="text" value="kp_rating"></div>
+  <div class="map-row" style="flex-wrap:wrap"><div class="name">Description</div><input type="text" value="description" aria-describedby="w1">
+    <div class="warn" id="w1">⚠ Property "description" is already used by "Slogan".</div></div>
+  <div class="map-row" style="flex-wrap:wrap"><div class="name">Slogan</div><input type="text" value="description" aria-describedby="w2">
+    <div class="warn" id="w2">⚠ Property "description" is already used by "Description".</div></div>
+  <div class="map-row"><div class="name">Poster</div><input type="text" value="poster"></div>
+
+  <div class="reset-row"><div><div>Reset to defaults</div><div class="desc">Restore the default fields and mapping for this note type.</div></div><button>Reset</button></div>
+</div>
+
+<!-- STATE 2: empty selection -->
+<div class="panel" id="empty">
+  <div class="tabs"><button class="active" aria-pressed="true">Films</button><button aria-pressed="false">Serials</button></div>
+  <div class="summary">0 of 0 fields mapped. Leave a field empty to skip it.</div>
+  <div class="group-title">Fields</div>
+  <div class="picker-grid">
+    <div class="picker-row"><input type="checkbox" id="e1"><label for="e1">Kinopoisk URL</label><span class="picker-hint">→ off</span></div>
+    <div class="picker-row"><input type="checkbox" id="e2"><label for="e2">Year</label><span class="picker-hint">→ off</span></div>
+    <div class="picker-row"><input type="checkbox" id="e3"><label for="e3">Description</label><span class="picker-hint">→ off</span></div>
+    <div class="picker-row"><input type="checkbox" id="e4"><label for="e4">Poster</label><span class="picker-hint">→ off</span></div>
+  </div>
+  <div class="group-title">Mapping</div>
+  <div class="empty-text">No fields selected. Tick fields above to map them.</div>
+  <div class="reset-row"><div><div>Reset to defaults</div><div class="desc">Restore the default fields and mapping for this note type.</div></div><button>Reset</button></div>
+</div>
+
+<!-- STATE 3: serials, all selected -->
+<div class="panel" id="all">
+  <div class="tabs"><button aria-pressed="false">Films</button><button class="active" aria-pressed="true">Serials</button></div>
+  <div class="summary">7 of 7 fields mapped. Leave a field empty to skip it.</div>
+  <div class="group-title">Fields</div>
+  <div class="picker-grid">
+    <div class="picker-row"><input type="checkbox" checked><label>Kinopoisk URL</label><span class="picker-hint">→ kinopoisk</span></div>
+    <div class="picker-row"><input type="checkbox" checked><label>Rating (Kinopoisk)</label><span class="picker-hint">→ kp_rating</span></div>
+    <div class="picker-row"><input type="checkbox" checked><label>Description</label><span class="picker-hint">→ description</span></div>
+    <div class="picker-row"><input type="checkbox" checked><label>Poster</label><span class="picker-hint">→ poster</span></div>
+    <div class="picker-row"><input type="checkbox" checked><label>Seasons (total, no pilot)</label><span class="picker-hint">→ seasons</span></div>
+    <div class="picker-row"><input type="checkbox" checked><label>Released seasons</label><span class="picker-hint">→ released_seasons</span></div>
+    <div class="picker-row"><input type="checkbox" checked><label>Release year</label><span class="picker-hint">→ release_year</span></div>
+  </div>
+  <div class="group-title">Mapping</div>
+  <div class="map-row"><div class="name">Kinopoisk URL</div><input type="text" value="kinopoisk"></div>
+  <div class="map-row"><div class="name">Rating (Kinopoisk)</div><input type="text" value="kp_rating"></div>
+  <div class="map-row"><div class="name">Description</div><input type="text" value="description"></div>
+  <div class="map-row"><div class="name">Poster</div><input type="text" value="poster"></div>
+  <div class="map-row"><div class="name">Seasons (total, no pilot)</div><input type="text" value="seasons"></div>
+  <div class="map-row"><div class="name">Released seasons</div><input type="text" value="released_seasons"></div>
+  <div class="map-row"><div class="name">Release year</div><input type="text" value="release_year"></div>
+  <div class="reset-row"><div><div>Reset to defaults</div><div class="desc">Restore the default fields and mapping for this note type.</div></div><button>Reset</button></div>
+</div>
+
+<script>
+  document.querySelectorAll(".state-switch button").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll(".state-switch button").forEach(x => x.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(x => x.classList.remove("active"));
+    b.classList.add("active");
+    document.getElementById(b.dataset.state).classList.add("active");
+  }));
+</script>
+</body>
+</html>
