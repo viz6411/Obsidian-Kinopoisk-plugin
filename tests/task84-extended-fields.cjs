@@ -102,6 +102,10 @@ function makePlugin(vault, filmMapping) {
     filmTemplate: "",
     serialTemplate: "",
   };
+  // T13 fixture: picker enabled-fields mirror the mapping keys, like the
+  // onload migration does for upgraded installs.
+  if (!plugin.settings.filmFields) plugin.settings.filmFields = Object.keys(plugin.settings.filmMapping);
+  if (!plugin.settings.serialFields) plugin.settings.serialFields = Object.keys(plugin.settings.serialMapping);
   return plugin;
 }
 
