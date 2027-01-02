@@ -2090,20 +2090,20 @@ class KinopoiskSettingsTab extends PluginSettingTab {
       buttons.push({
         label: "Enrich all film notes",
         kind: "film",
-        desc: `Search Kinopoisk and enrich every note where "${filmProp}" == "${this.plugin.settings.filmNoteValue}" (skips notes that already have the mapped Kinopoisk URL property).`,
+        desc: `Search Kinopoisk and enrich every note where "${filmProp}" == "${this.plugin.settings.filmNoteValue}" (skips notes that are not films).`,
       });
     }
     if (serialOk) {
       buttons.push({
         label: "Enrich all serial notes",
         kind: "serial",
-        desc: `Search Kinopoisk and enrich every note where "${serialProp}" == "${this.plugin.settings.serialNoteValue}" (skips notes that already have the mapped Kinopoisk URL property).`,
+        desc: `Search Kinopoisk and enrich every note where "${serialProp}" == "${this.plugin.settings.serialNoteValue}" (skips notes that are not serials).`,
       });
     }
     buttons.push({
       label: "Enrich all film and serial notes",
       kind: "all",
-      desc: "Enrich every detected film and serial note in one pass (skips already-enriched notes).",
+      desc: "Enrich every detected film and serial note in one pass (skips notes that are neither film nor serial).",
     });
 
     for (const b of buttons) {
