@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.12.0 — 2027-01-02
+
+### Added
+- Auto-detect note type: when `type:` is absent, infer film/serial from Kinopoisk search results (UI: selection modal on mixed results; headless/CLI: FILM by default)
+- Template placeholders (`{{title}}`, `{{year}}`, `{{rating}}`, ...) expanded before merge; merge strategy unchanged (template ← note values ← API)
+- Cache-first batch enrichment: search results are cached; all film/serial notes processed (no skip by existing link); pre-run preview + post-run summary (processed/skipped/errors)
+- Extended fields: genres, countries, director, top-5 cast (YAML list), release date/year — configurable mapping
+- Settings redesign: per-type field picker + mapping only for selected fields
+- Rating refresh: button + age selector (days/months/years, min one), cache-aware (fresh cache → no API calls), updates rating only
+- Headless polish: auto-select on ambiguous search (no modal in headless); poster download retry (3 attempts, 1s/2s backoff)
+- Cache entries now carry a timestamp (legacy-compatible)
+
+### Changed
+- Batch enrichment processes notes that already have a Kinopoisk link (previously skipped)
+- data.json migration for new settings (idempotent, backward-compatible)
+
+### Removed
+- Build artifacts (main.js/main.js.map) untracked from git — release workflow builds them from src
+
 ## 0.11.1 — 2027-01-01
 
 ### Changed
