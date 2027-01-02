@@ -1803,6 +1803,14 @@ class KinopoiskSettingsTab extends PluginSettingTab {
   private activeMappingType: NoteType = "film";
   private actionContainer: HTMLElement | null = null;
   private mappedProps: string[] = [];
+  // T32 Fields multiselect state: panel open/close + element refs so toggling
+  // updates the panel in place (no full re-render) and the open state survives
+  // content re-renders triggered by checkbox toggles.
+  private fieldsPanelOpen = false;
+  private fieldsWrapEl: HTMLElement | null = null;
+  private fieldsBtnEl: HTMLButtonElement | null = null;
+  private fieldsPanelEl: HTMLElement | null = null;
+  private fieldsDocCloseHandler: ((e: MouseEvent) => void) | null = null;
 
   constructor(app: App, plugin: KinopoiskPlugin) {
     super(app, plugin);
@@ -2155,9 +2163,26 @@ class KinopoiskSettingsTab extends PluginSettingTab {
     if (!this.mappingContainer) return;
     const container = this.mappingContainer;
     container.empty();
+    // Fresh content: the multiselect panel starts closed and its outside-click
+    // listener must not leak across tab switches.
+    this.detachFieldsPanelClose();
+    this.fieldsPanelOpen = false;
+    this.fieldsWrapEl = null;
+    this.fieldsBtnEl = null;
+    this.fieldsPanelEl = null;
 
-    // Tab row: two buttons, the active one highlighted.
+    // Films/Serials segment control: two buttons sharing one bordered
+    // container (horizontal, like a segmented control — not two detached
+    // stacked buttons). Buttons (not radios) keep the task85 harness DOM
+    // contract: the first row holds `button` elements labelled Films/Serials.
     const tabRow = container.createDiv({ cls: "kinopoisk-mapping-tabs" });
+    tabRow.setCssStyles({
+      display: "inline-flex",
+      border: "1px solid var(--background-modifier-border)",
+      borderRadius: "8px",
+      overflow: "hidden",
+      margin: "8px 0 6px",
+    });
     const types: NoteType[] = ["film", "serial"];
     for (const t of types) {
       const label = t === "film" ? "Films" : "Serials";
@@ -2165,9 +2190,8 @@ class KinopoiskSettingsTab extends PluginSettingTab {
       const active = t === this.activeMappingType;
       btn.setAttr("aria-pressed", active ? "true" : "false");
       btn.setCssStyles({
-        padding: "4px 14px",
-        borderRadius: "6px",
-        border: "1px solid var(--background-modifier-border)",
+        padding: "5px 18px",
+        border: "none",
         background: active
           ? "var(--interactive-accent)"
           : "var(--background-secondary)",
@@ -2221,6 +2245,45 @@ class KinopoiskSettingsTab extends PluginSettingTab {
       color: "var(--text-muted)",
       margin: "14px 0 4px 8px",
     });
+  }
+
+  // T32 Fields multiselect: open/close the dropdown panel in place. The
+  // outside-click listener is attached only while the panel is open; the
+  // Esc/blur close paths return focus to the trigger button (spec §7).
+  private setFieldsPanelOpen(open: boolean): void {
+    this.fieldsPanelOpen = open;
+    const btn = this.fieldsBtnEl;
+    const panel = this.fieldsPanelEl;
+    if (!btn || !panel) return;
+    panel.setCssStyles({ display: open ? "block" : "none" });
+    btn.setAttr("aria-expanded", open ? "true" : "false");
+    if (open) this.attachFieldsPanelClose();
+    else this.detachFieldsPanelClose();
+  }
+
+  private attachFieldsPanelClose(): void {
+    if (this.fieldsDocCloseHandler) return;
+    const handler = (e: MouseEvent): void => {
+      const wrap = this.fieldsWrapEl;
+      // Settings may have been re-rendered/hidden meanwhile: drop the listener
+      // instead of acting on detached nodes.
+      if (!wrap || !wrap.isConnected) {
+        this.detachFieldsPanelClose();
+        return;
+      }
+      if (e.target instanceof Node && wrap.contains(e.target)) return;
+      this.setFieldsPanelOpen(false);
+      this.fieldsBtnEl?.focus();
+    };
+    this.fieldsDocCloseHandler = handler;
+    document.addEventListener("click", handler, true);
+  }
+
+  private detachFieldsPanelClose(): void {
+    if (this.fieldsDocCloseHandler) {
+      document.removeEventListener("click", this.fieldsDocCloseHandler, true);
+      this.fieldsDocCloseHandler = null;
+    }
   }
 
   private renderMappingContent(): void {
@@ -2284,66 +2347,108 @@ class KinopoiskSettingsTab extends PluginSettingTab {
     });
     summary.setCssStyles({ marginBottom: "8px" });
 
-    // --- Fields picker: tick the fields to include (add/remove) ---
+    // --- Fields multiselect (T32): one trigger button with a counter + a
+    // dropdown panel of all fields grouped by category. Toggling a checkbox
+    // adds/removes the id and re-renders (panel stays open); the mapping
+    // value of an unselected field is kept (T13 invariant). ---
     this.createGroupHeading(content, "Fields");
-    const grid = content.createDiv({ cls: "kinopoisk-field-picker" });
-    grid.setCssStyles({
-      display: "grid",
-      // 2 columns when the settings modal is wide enough, 1 when narrow.
-      gridTemplateColumns:
-        content.clientWidth >= 560 ? "repeat(2, minmax(0, 1fr))" : "1fr",
-      columnGap: "12px",
-      padding: "0 8px",
+    const wrap = content.createDiv({ cls: "kinopoisk-fields-ms" });
+    this.fieldsWrapEl = wrap;
+    wrap.setCssStyles({ position: "relative", margin: "6px 8px 2px" });
+    const totalAvailable = groups
+      .flatMap((g) => g.ids)
+      .filter((id) => API_FIELDS.some((f) => f.id === id)).length;
+    const btn = wrap.createEl("button", { cls: "kinopoisk-fields-ms-btn" });
+    this.fieldsBtnEl = btn;
+    btn.setAttr("type", "button");
+    const panelId = "kinopoisk-fields-ms-panel";
+    btn.setAttr("aria-expanded", this.fieldsPanelOpen ? "true" : "false");
+    btn.setAttr("aria-controls", panelId);
+    btn.setCssStyles({
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "10px",
+      minWidth: "220px",
+      background: "var(--input-background)",
+      border: "1px solid var(--background-modifier-border)",
+      borderRadius: "8px",
+      color: "var(--text-normal)",
+      fontSize: "13px",
+      padding: "6px 12px",
+      cursor: "pointer",
+    });
+    btn.createEl("span", {
+      text:
+        fields.length === 0
+          ? "No fields selected"
+          : `${fields.length} of ${totalAvailable} selected`,
+    });
+    const chev = btn.createEl("span", { text: "▾" });
+    chev.setCssStyles({ color: "var(--text-muted)", fontSize: "10px" });
+
+    const panel = wrap.createDiv({ cls: "kinopoisk-fields-ms-panel" });
+    this.fieldsPanelEl = panel;
+    panel.setAttr("id", panelId);
+    panel.setCssStyles({
+      display: this.fieldsPanelOpen ? "block" : "none",
+      position: "absolute",
+      zIndex: "30",
+      top: "calc(100% + 4px)",
+      left: "0",
+      right: "0",
+      background: "var(--background-secondary)",
+      border: "1px solid var(--background-modifier-border)",
+      borderRadius: "8px",
+      boxShadow: "0 10px 28px rgba(0,0,0,.4)",
+      maxHeight: "260px",
+      overflowY: "auto",
+      padding: "6px 0",
     });
     for (const group of groups) {
       const ids = group.ids.filter((id) => API_FIELDS.some((f) => f.id === id));
       if (ids.length === 0) continue;
-      const gh = grid.createDiv({ text: group.title });
-      gh.setCssStyles({
-        gridColumn: "1 / -1",
-        fontSize: "12px",
+      const cat = panel.createDiv({ text: group.title });
+      cat.setCssStyles({
+        padding: "8px 12px 3px",
+        fontSize: "11px",
         textTransform: "uppercase",
         letterSpacing: "0.5px",
         color: "var(--text-muted)",
-        margin: "6px 0 2px",
       });
       for (const id of ids) {
         const field = API_FIELDS.find((f) => f.id === id)!;
-        const row = grid.createDiv();
+        const row = panel.createEl("label");
         row.setCssStyles({
           display: "flex",
+          gap: "8px",
           alignItems: "center",
-          gap: "6px",
-          padding: "2px 0",
-        });
-        // Accessible name = field label only; the mapping hint is a sibling,
-        // not part of the label (spec §9).
-        const lab = row.createEl("label");
-        lab.setCssStyles({
-          display: "flex",
-          alignItems: "center",
-          gap: "6px",
-          cursor: "pointer",
+          padding: "4px 12px",
           fontSize: "13px",
+          cursor: "pointer",
         });
-        const cb = lab.createEl("input", { attr: { type: "checkbox" } });
+        const cb = row.createEl("input", { attr: { type: "checkbox" } });
         cb.checked = fields.includes(id);
-        lab.createEl("span", { text: field.label });
-        const hint = row.createEl("span", {
-          cls: "text-muted",
-          text: `→ ${(mapping[id] || "").trim() || "off"}`,
-        });
-        hint.setCssStyles({ fontSize: "12px" });
+        cb.setAttr("aria-label", field.label);
+        row.createEl("span", { text: field.label });
         cb.addEventListener("change", async () => {
           const idx = fields.indexOf(id);
           if (cb.checked && idx === -1) fields.push(id);
           if (!cb.checked && idx !== -1) fields.splice(idx, 1);
           await this.plugin.saveData(this.plugin.settings);
-          // Re-render the mapping content only (no full update()).
+          // Re-render the mapping content only; fieldsPanelOpen keeps the
+          // panel open across the re-render.
           this.renderMappingContent();
         });
       }
     }
+    btn.onclick = () => this.setFieldsPanelOpen(!this.fieldsPanelOpen);
+    panel.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      this.setFieldsPanelOpen(false);
+      btn.focus();
+    });
 
     // --- Mapping rows: only the selected fields ---
     this.createGroupHeading(content, "Mapping");
