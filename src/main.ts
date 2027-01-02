@@ -2125,24 +2125,64 @@ class KinopoiskSettingsTab extends PluginSettingTab {
     });
 
     for (const b of buttons) {
-      new Setting(container)
-        .setName(b.label)
-        .setDesc(b.desc)
-        .addButton((btn) => {
-          btn
-            .setButtonText("Enrich all")
-            .setCta()
-            .onClick(async () => {
-              btn.setDisabled(true);
-              btn.setButtonText("Enriching…");
-              try {
-                await this.plugin.enrichAllNotes(b.kind);
-              } finally {
-                btn.setButtonText("Enrich all");
-                btn.setDisabled(false);
-              }
-            });
-        });
+      // Readable block layout (T31): one card per action — label + CTA on the
+      // header row, full-width description below. The previous nested Setting
+      // rows squeezed the long copy into a narrow column.
+      const card = container.createDiv({ cls: "kinopoisk-bulk-action" });
+      card.setCssStyles({
+        margin: "10px 0",
+        padding: "10px 12px",
+        border: "1px solid var(--background-modifier-border)",
+        borderRadius: "6px",
+      });
+
+      const head = card.createDiv({ cls: "kinopoisk-bulk-action-head" });
+      head.setCssStyles({
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "12px",
+      });
+
+      const label = head.createDiv({
+        cls: "kinopoisk-bulk-action-label",
+        text: b.label,
+      });
+      label.setCssStyles({ fontWeight: "600" });
+
+      const btn = head.createEl("button", { cls: "mod-cta", text: "Enrich all" });
+      btn.setAttr("type", "button");
+      btn.setCssStyles({
+        background: "var(--interactive-accent)",
+        color: "var(--text-on-accent)",
+        border: "none",
+        borderRadius: "6px",
+        padding: "6px 14px",
+        cursor: "pointer",
+        fontWeight: "600",
+        whiteSpace: "nowrap",
+      });
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.setText("Enriching…");
+        try {
+          await this.plugin.enrichAllNotes(b.kind);
+        } finally {
+          btn.setText("Enrich all");
+          btn.disabled = false;
+        }
+      };
+
+      const desc = card.createDiv({
+        cls: "kinopoisk-bulk-action-desc",
+        text: b.desc,
+      });
+      desc.setCssStyles({
+        marginTop: "6px",
+        fontSize: "13px",
+        color: "var(--text-muted)",
+        lineHeight: "1.5",
+      });
     }
   }
 
