@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.1 — 2027-01-02
+
+### Fixed
+- Bulk actions copy now matches actual batch behavior (all film/serial notes processed; previously promised skip of already-enriched notes)
+- Batch summary counts internal enrichment errors separately (enriched / skipped / failed); per-note error notices unchanged
+
+### Removed
+- Dead code: renderApiKeys/apiKeysContainer, unused releaseYear picker id
+
+### Added
+- Restored test harnesses: #83 search cache, #85 settings picker, #88 headless auto-select, #90 batch preview/summary (3 counters), #92 cache-aware rating refresh
+
 ## 0.12.0 — 2027-01-02
 
 ### Added
