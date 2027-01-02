@@ -1784,7 +1784,6 @@ export default class KinopoiskPlugin extends Plugin {
 
 class KinopoiskSettingsTab extends PluginSettingTab {
   plugin: KinopoiskPlugin;
-  private apiKeysContainer: HTMLElement | null = null;
   private mappingContainer: HTMLElement | null = null;
   private mappingContentEl: HTMLElement | null = null;
   private activeMappingType: NoteType = "film";
@@ -2129,65 +2128,6 @@ class KinopoiskSettingsTab extends PluginSettingTab {
     }
   }
 
-  // --- Render dynamic API keys list ---
-
-  private renderApiKeys(): void {
-    if (!this.apiKeysContainer) return;
-    const container = this.apiKeysContainer;
-    container.empty();
-
-    this.plugin.settings.apiKeys.forEach((key, index) => {
-      new Setting(container)
-        .setName(`Key ${index + 1}`)
-        .setDesc(
-          key
-            ? `${key.slice(0, 8)}...${key.slice(-4)}`
-            : "Enter API key"
-        )
-        .addText((text) => {
-          text
-            .setPlaceholder(`api-key-${index + 1}`)
-            .setValue(key)
-            .onChange(async (value) => {
-              this.plugin.settings.apiKeys[index] = value;
-              await this.plugin.saveData(this.plugin.settings);
-              // Update the description without full re-render
-              const descEl = text.inputEl.closest(".setting-item")?.querySelector(
-                ".setting-item-description"
-              );
-              if (descEl) {
-                descEl.textContent = value
-                  ? `${value.slice(0, 8)}...${value.slice(-4)}`
-                  : "Enter API key";
-              }
-            });
-        })
-        .addExtraButton((btn) => {
-          btn
-            .setTooltip("Remove key")
-            .setIcon("trash")
-            .onClick(async () => {
-              this.plugin.settings.apiKeys.splice(index, 1);
-              await this.plugin.saveData(this.plugin.settings);
-              this.renderApiKeys();
-            });
-        });
-    });
-
-    // Add key button
-    new Setting(container)
-      .addButton((btn) => {
-        btn
-          .setButtonText("+ Add key")
-          .setCta()
-          .onClick(async () => {
-            this.plugin.settings.apiKeys.push("");
-            await this.plugin.saveData(this.plugin.settings);
-            this.renderApiKeys();
-          });
-      });
-  }
-
   // --- Render data mapping (per-type tabs: films / serials) ---
 
   // Field→property mapping for the currently active tab.
@@ -2292,7 +2232,6 @@ class KinopoiskSettingsTab extends PluginSettingTab {
           "year",
           "type",
           "filmLength",
-          "releaseYear",
         ],
       },
       {
