@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0 — 2027-01-02
+
+### Changed
+- Settings redesign per approved mockups: new block order (Updates → Note templates → Kinopoisk API keys → Note detection → Data Mapping → Rating refresh → Bulk actions → Behavior)
+- Bulk actions block: readable layout — full-width descriptions + equal-weight buttons (Enrich films / Enrich serials / Enrich both)
+- Field picker: single multi-select control; selected fields shown as mapping rows below the control
+- Note detection: one shared hint about automatic type detection (a manually set value always takes precedence)
+
+### Added
+- Visible "Update ratings" button in the Refresh ratings block
+
 ## 0.12.1 — 2027-01-02
 
 ### Fixed
