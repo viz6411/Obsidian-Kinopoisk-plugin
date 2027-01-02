@@ -1891,41 +1891,6 @@ class KinopoiskSettingsTab extends PluginSettingTab {
           },
         ],
       },
-      // --- Film note detection ---
-      {
-        type: "group",
-        heading: "Film note detection",
-        desc: "A note is treated as a film note if it has the property below and its value equals the expected value (case-insensitive).",
-        items: [
-          {
-            name: "Property name",
-            desc: "Frontmatter property used to detect film notes (e.g. type).",
-            control: { key: "filmNoteProperty", type: "text", placeholder: "type", defaultValue: "type" },
-          },
-          {
-            name: "Expected value",
-            desc: "Value the property must equal for the note to count as a film (e.g. film).",
-            control: { key: "filmNoteValue", type: "text", placeholder: "film", defaultValue: "film" },
-          },
-        ],
-      },
-      // --- Serial note detection ---
-      {
-        type: "group",
-        heading: "Serial note detection",
-        items: [
-          {
-            name: "Property name",
-            desc: "Frontmatter property used to detect serial notes (e.g. type).",
-            control: { key: "serialNoteProperty", type: "text", placeholder: "type", defaultValue: "type" },
-          },
-          {
-            name: "Expected value",
-            desc: "Value the property must equal for the note to count as a serial (e.g. serial).",
-            control: { key: "serialNoteValue", type: "text", placeholder: "serial", defaultValue: "serial" },
-          },
-        ],
-      },
       // --- Note templates (T2: fields + persistence only; merge logic is T3) ---
       {
         type: "group",
@@ -2009,6 +1974,37 @@ class KinopoiskSettingsTab extends PluginSettingTab {
             this.update();
           },
         },
+      },
+      // --- Note detection (T30: one shared auto-type hint, owner feedback #282;
+      // Film/Serial fields unchanged, see docs/design/T30-autotype-hint.md) ---
+      {
+        type: "group",
+        heading: "Note detection",
+        desc: "Notes that don't match the property and value below get their type detected automatically from the Kinopoisk search result — a value you set here always takes precedence.",
+        items: [
+          { name: "Film note" },
+          {
+            name: "Property name",
+            desc: "Frontmatter property used to detect film notes (e.g. type).",
+            control: { key: "filmNoteProperty", type: "text", placeholder: "type", defaultValue: "type" },
+          },
+          {
+            name: "Expected value",
+            desc: "Value the property must equal for the note to count as a film (e.g. film).",
+            control: { key: "filmNoteValue", type: "text", placeholder: "film", defaultValue: "film" },
+          },
+          { name: "Serial note" },
+          {
+            name: "Property name",
+            desc: "Frontmatter property used to detect serial notes (e.g. type).",
+            control: { key: "serialNoteProperty", type: "text", placeholder: "type", defaultValue: "type" },
+          },
+          {
+            name: "Expected value",
+            desc: "Value the property must equal for the note to count as a serial (e.g. serial).",
+            control: { key: "serialNoteValue", type: "text", placeholder: "serial", defaultValue: "serial" },
+          },
+        ],
       },
       // --- Data Mapping (per-type tabs: films / serials) ---
       {
