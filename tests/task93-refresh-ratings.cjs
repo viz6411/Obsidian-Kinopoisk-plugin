@@ -43,8 +43,10 @@ class El {
     this.children = [];
     this.attrs = {};
     this.classes = new Set();
+    this.style = {};
     this.textContent = "";
     this.value = "";
+    this.onclick = null;
     this.listeners = Object.create(null);
     this.parent = null;
   }
@@ -58,19 +60,24 @@ class El {
     return el;
   }
   setAttr(k, v) { this.attrs[k] = v; }
+  setCssStyles(s) { Object.assign(this.style, s); }
   addEventListener(type, fn) {
     (this.listeners[type] || (this.listeners[type] = [])).push(fn);
   }
   dispatch(type) {
     for (const fn of (this.listeners[type] || []).slice()) fn({ target: this });
   }
-  click() { this.dispatch("click"); }
+  click() {
+    if (typeof this.onclick === "function") this.onclick({ type: "click", target: this });
+    this.dispatch("click");
+  }
   empty() { this.children = []; }
 }
 
 // Render declarative setting definitions into the shim (the part Obsidian
 // does natively): number controls bind to get/setControlValue, actions get a
-// clickable button.
+// clickable button, render rows are built through their render callback
+// (T32 addendum: «Refresh ratings» is a render row with a visible button).
 function renderItems(root, items, tab) {
   const inputs = Object.create(null);
   let actionBtn = null;
@@ -89,6 +96,20 @@ function renderItems(root, items, tab) {
     } else if (item.action) {
       actionBtn = row.createEl("button", { text: "Run" });
       actionBtn.addEventListener("click", () => item.action(actionBtn, 0));
+    } else if (item.render) {
+      // Minimal Setting shim: the real renderer calls setName/setDesc before
+      // render, so the callback only needs the control area to build into.
+      const ctl = row.createEl("div", { cls: "setting-item-control" });
+      item.render({ settingEl: row, controlEl: ctl }, { settings: [] });
+      const findButton = (el) => {
+        for (const c of el.children) {
+          if (c.tagName === "button") return c;
+          const deep = findButton(c);
+          if (deep) return deep;
+        }
+        return null;
+      };
+      actionBtn = findButton(row);
     }
   }
   return { inputs, actionBtn };

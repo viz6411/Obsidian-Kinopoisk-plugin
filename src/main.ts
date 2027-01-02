@@ -1859,46 +1859,6 @@ class KinopoiskSettingsTab extends PluginSettingTab {
           },
         ],
       },
-      // --- Rating refresh (T18: age selector -> refreshRatings from T17) ---
-      {
-        type: "group",
-        heading: "Rating refresh",
-        desc: "Bulk-refresh the rating property of every film and serial note. The age selector defines the freshness window: days + months * 30 + years * 365; at least one value must be greater than 0.",
-        items: [
-          {
-            name: "Age (days)",
-            desc: "Day component of the freshness window (0 to skip this component).",
-            control: { key: "ratingRefreshDays", type: "number", min: 0, step: 1, defaultValue: 0 },
-          },
-          {
-            name: "Age (months)",
-            desc: "Month component of the freshness window (0 to skip this component); 1 month counts as 30 days.",
-            control: { key: "ratingRefreshMonths", type: "number", min: 0, step: 1, defaultValue: 0 },
-          },
-          {
-            name: "Age (years)",
-            desc: "Year component of the freshness window (0 to skip this component); 1 year counts as 365 days.",
-            control: { key: "ratingRefreshYears", type: "number", min: 0, step: 1, defaultValue: 0 },
-          },
-          {
-            name: "Refresh ratings",
-            desc: "Refresh the rating property of all film and serial notes whose cached record is older than the age above (or missing).",
-            action: () => {
-              const days = this.plugin.settings.ratingRefreshDays;
-              const months = this.plugin.settings.ratingRefreshMonths;
-              const years = this.plugin.settings.ratingRefreshYears;
-              if (days <= 0 && months <= 0 && years <= 0) {
-                new Notice(
-                  "Set at least one of days, months, or years to a value greater than 0.",
-                  8000
-                );
-                return;
-              }
-              void this.plugin.refreshRatings(days + months * 30 + years * 365);
-            },
-          },
-        ],
-      },
       // --- Note templates (T2: fields + persistence only; merge logic is T3) ---
       {
         type: "group",
@@ -1926,15 +1886,6 @@ class KinopoiskSettingsTab extends PluginSettingTab {
             },
           },
         ],
-      },
-      // --- Bulk actions (imperative: visibility depends on detection settings) ---
-      {
-        name: "Bulk actions",
-        desc: "Bulk actions for your film and serial notes.",
-        render: (setting) => {
-          this.actionContainer = setting.settingEl;
-          this.renderActions();
-        },
       },
       // --- Kinopoisk API Keys (dynamic list) ---
       {
@@ -2021,6 +1972,75 @@ class KinopoiskSettingsTab extends PluginSettingTab {
         render: (setting) => {
           this.mappingContainer = setting.settingEl;
           this.renderMappingTabs();
+        },
+      },
+      // --- Rating refresh (T18: age selector -> refreshRatings from T17;
+      // T32 addendum, owner review of mockup v2: visible «Update ratings»
+      // button in the row, secondary style as in the prototype) ---
+      {
+        type: "group",
+        heading: "Rating refresh",
+        desc: "Bulk-refresh the rating property of every film and serial note. The age selector defines the freshness window: days + months * 30 + years * 365; at least one value must be greater than 0.",
+        items: [
+          {
+            name: "Age (days)",
+            desc: "Day component of the freshness window (0 to skip this component).",
+            control: { key: "ratingRefreshDays", type: "number", min: 0, step: 1, defaultValue: 0 },
+          },
+          {
+            name: "Age (months)",
+            desc: "Month component of the freshness window (0 to skip this component); 1 month counts as 30 days.",
+            control: { key: "ratingRefreshMonths", type: "number", min: 0, step: 1, defaultValue: 0 },
+          },
+          {
+            name: "Age (years)",
+            desc: "Year component of the freshness window (0 to skip this component); 1 year counts as 365 days.",
+            control: { key: "ratingRefreshYears", type: "number", min: 0, step: 1, defaultValue: 0 },
+          },
+          {
+            name: "Refresh ratings",
+            desc: "Refresh the rating property of all film and serial notes whose cached record is older than the age above (or missing).",
+            render: (setting) => {
+              const btn = setting.controlEl.createEl("button", {
+                cls: "kinopoisk-update-ratings",
+                text: "Update ratings",
+              });
+              btn.setAttr("type", "button");
+              // Secondary button style (prototype .ctl-btn via theme tokens).
+              btn.setCssStyles({
+                background: "var(--interactive-normal)",
+                color: "var(--text-normal)",
+                border: "1px solid var(--background-modifier-border)",
+                borderRadius: "6px",
+                padding: "5px 14px",
+                cursor: "pointer",
+                fontSize: "13px",
+                whiteSpace: "nowrap",
+              });
+              btn.onclick = () => {
+                const days = this.plugin.settings.ratingRefreshDays;
+                const months = this.plugin.settings.ratingRefreshMonths;
+                const years = this.plugin.settings.ratingRefreshYears;
+                if (days <= 0 && months <= 0 && years <= 0) {
+                  new Notice(
+                    "Set at least one of days, months, or years to a value greater than 0.",
+                    8000
+                  );
+                  return;
+                }
+                void this.plugin.refreshRatings(days + months * 30 + years * 365);
+              };
+            },
+          },
+        ],
+      },
+      // --- Bulk actions (imperative: visibility depends on detection settings) ---
+      {
+        name: "Bulk actions",
+        desc: "Bulk actions for your film and serial notes.",
+        render: (setting) => {
+          this.actionContainer = setting.settingEl;
+          this.renderActions();
         },
       },
       // --- Behavior ---
